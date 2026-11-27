@@ -79,7 +79,6 @@ include __DIR__ . '/includes/header.php';
 ?>
 <section id="hero" class="section hero">
   <div class="section-inner fade">
-    <p class="eyebrow" style="margin-bottom:14px;">Wazirabad, Punjab, Pakistan</p>
     <h1><?= h(site_setting('home_hero_h1', 'Kitchen knives from Wazirabad, Pakistan')) ?></h1>
     <p class="hero-intro"><?= h(site_setting('home_hero_intro')) ?></p>
     <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap;">

@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $pageTitle = 'Manage Orders';
 
@@ -141,20 +141,7 @@ function orderStatusBadgeClass(string $status): string {
 }
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item active">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
     <header class="admin-header">

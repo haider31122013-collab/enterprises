@@ -2,262 +2,229 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/product_card.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'submit_website_review') {
+    enforce_csrf();
+    if (!site_setting_bool('show_testimonials', false)) {
+        set_flash('error', 'Testimonials are currently disabled.');
+        redirect('index.php');
+    }
     if (!is_logged_in()) {
         set_flash('error', 'Please login to submit a website review.');
     } else {
-        $rating = (int) ($_POST['rating'] ?? 5);
+        $rating = max(1, min(5, (int) ($_POST['rating'] ?? 5)));
         $comment = trim((string) ($_POST['comment'] ?? ''));
-        $userId = (int) (current_user_id());
+        $userId = (int) current_user_id();
 
         if ($comment === '') {
             set_flash('error', 'Review comment is required.');
         } else {
             try {
-                $stmt = $pdo->prepare('INSERT INTO website_reviews (user_id, rating, comment, created_at) VALUES (:user_id, :rating, :comment, NOW())');
+                // New testimonials start unapproved (is_approved = 0) until owner approves in Admin Panel
+                $stmt = $pdo->prepare('INSERT INTO website_reviews (user_id, rating, comment, is_approved, created_at) VALUES (:user_id, :rating, :comment, 0, NOW())');
                 $stmt->execute([
                     ':user_id' => $userId,
                     ':rating' => $rating,
-                    ':comment' => $comment
+                    ':comment' => $comment,
                 ]);
-                set_flash('success', 'Thank you for your website review!');
-                header("Location: index.php#website-reviews");
-                exit;
+                set_flash('success', 'Thank you! Your review has been submitted for approval.');
+                redirect('index.php');
             } catch (PDOException $e) {
-                set_flash('error', 'Database error: Could not save review. Please ensure the website_reviews table exists.');
+                set_flash('error', 'Could not save review right now.');
             }
         }
     }
 }
 
-$pageTitle = 'Resources Enterprises | Ecommerce Store';
-$pageDescription = 'Premium ecommerce store for cutlery, footwear, salt artisans, and ceramics.';
+$pageTitle = site_setting('home_seo_title', 'Kitchen Knives from Wazirabad, Pakistan | Resources Enterprises');
+$pageDescription = site_setting('home_seo_desc', 'Chef, santoku and steak knives from Wazirabad, Pakistan. Clear specifications on every product and direct quotes for bulk orders.');
+$pageCanonical = url('');
 
-$featuredProducts = $pdo
-    ->query('SELECT id, name, slug, category, description, price, image_url FROM products WHERE active = 1 ORDER BY id ASC LIMIT 4')
-    ->fetchAll();
+// Fetch active, non-draft featured products whose category is active (Rule 7.3)
+$featuredSql = "SELECT DISTINCT p.*
+                FROM products p
+                INNER JOIN product_categories pc ON pc.product_id = p.id
+                INNER JOIN categories c ON c.id = pc.category_id AND c.status = 'active' AND c.is_draft = 0
+                WHERE p.active = 1 AND p.is_draft = 0
+                ORDER BY p.featured DESC, p.id DESC
+                LIMIT 4";
+$featuredProducts = $pdo->query($featuredSql)->fetchAll();
+
+// Active categories with images/subcategories for optional showcase
+$activeCatTree = get_category_tree($pdo, true);
+$activeSubcards = [];
+foreach ($activeCatTree as $parentCat) {
+    foreach ($parentCat['children'] as $childCat) {
+        if ((int) ($childCat['product_count'] ?? 0) > 0) {
+            $childCat['parent_slug'] = $parentCat['slug'];
+            $activeSubcards[] = $childCat;
+        }
+    }
+}
+
+$faqs = json_decode(site_setting('home_faqs_json', '[]'), true);
+if (!is_array($faqs)) {
+    $faqs = [];
+}
+
+$waRaw = confirmed_text_or_empty(site_setting('footer_whatsapp', site_setting('footer_phone', '')));
+$waDigits = preg_replace('/[^0-9]/', '', $waRaw);
+if ($waDigits !== '' && str_starts_with($waDigits, '0')) {
+    $waDigits = '92' . substr($waDigits, 1);
+}
+$waLink = $waDigits !== '' ? ('https://wa.me/' . $waDigits) : url('contact.php');
 
 include __DIR__ . '/includes/header.php';
 ?>
 <section id="hero" class="section hero">
   <div class="section-inner fade">
-    <h1>RESOURCES ENTERPRISES</h1>
-    <p>Solutions for good</p>
-    <a href="products.php" class="cta-btn">Shop now</a>
+    <h1><?= h(site_setting('home_hero_h1', 'Kitchen knives from Wazirabad, Pakistan')) ?></h1>
+    <p style="max-width:720px;margin:16px auto 28px;"><?= h(site_setting('home_hero_intro')) ?></p>
+    <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap;">
+      <a href="<?= h(url(site_setting('home_hero_cta1_url', 'kitchen-knives'))) ?>" class="cta-btn" style="min-height:44px;display:inline-flex;align-items:center;">
+        <?= h(site_setting('home_hero_cta1_text', 'Shop kitchen knives')) ?>
+      </a>
+      <a href="<?= h(url(site_setting('home_hero_cta2_url', 'corporate-orders.php'))) ?>" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;border-color:#fff;color:#fff;">
+        <?= h(site_setting('home_hero_cta2_text', 'Request a bulk quote')) ?>
+      </a>
+    </div>
   </div>
 </section>
 
+<?php if (site_setting_bool('home_show_why_section', true)):
+  $whyText = confirmed_text_or_empty(site_setting('home_why_text', ''));
+  $whyImg = trim(site_setting('home_why_image', ''));
+  $whyAlt = site_setting('home_why_image_alt', 'Knife workshop in Wazirabad, Pakistan');
+  if ($whyText !== ''):
+?>
 <section id="about" class="section">
-  <div class="section-inner split reveal-seq">
-    <div class="copy">
-      <p class="eyebrow">Who We Are</p>
-      <h2>Who We Are</h2>
-      <p>Resources Enterprises delivers premium products across industries, combining craftsmanship, innovation, and reliability for global markets. We are your trusted partner in manufacturing and export.</p>
+  <div class="section-inner <?= $whyImg !== '' ? 'split' : '' ?> reveal-seq">
+    <div class="copy" <?= $whyImg === '' ? 'style="max-width:760px;margin:0 auto;text-align:center;"' : '' ?>>
+      <p class="eyebrow"><?= h(site_setting('home_why_eyebrow', 'Origin & Craft')) ?></p>
+      <h2><?= h(site_setting('home_why_heading', 'Why buy from Wazirabad')) ?></h2>
+      <p><?= h($whyText) ?></p>
     </div>
-    <figure class="media">
-      <img src="https://images.unsplash.com/photo-1631556764629-b51c3ae40d18?auto=format&fit=crop&w=1400&q=80" alt="Woman researcher working in a modern manufacturing laboratory environment">
-    </figure>
+    <?php if ($whyImg !== ''): ?>
+      <figure class="media">
+        <?= render_responsive_image($whyImg, $whyAlt, true) ?>
+      </figure>
+    <?php endif; ?>
   </div>
 </section>
+<?php endif; endif; ?>
 
-<section id="cutlery" class="section highlight">
-  <div class="section-inner split reverse reveal-seq">
-    <div class="copy">
-      <p class="eyebrow">Cutlery</p>
-      <h2>Craftsmanship in Cutlery</h2>
-      <p>Precision-engineered stainless steel products, built for durability and performance. Our cutlery range represents the pinnacle of Wazirabad's legendary metalworking heritage.</p>
-    </div>
-    <figure class="media">
-      <img src="https://images.unsplash.com/photo-1507648154934-f230d5bd6942?auto=format&fit=crop&w=1400&q=80" alt="Premium stainless steel kitchen knives and cutlery sets displayed on a modern surface">
-    </figure>
-  </div>
-</section>
-
-<section id="footwear" class="section">
-  <div class="section-inner split reveal-seq">
-    <div class="copy">
-      <p class="eyebrow">Footwear</p>
-      <h2>Footwear &amp; Lifestyle</h2>
-      <p>Durable, comfortable, modern designs meeting international quality standards. We combine traditional techniques with contemporary style to deliver superior footwear.</p>
-    </div>
-    <figure class="media">
-      <img src="https://images.unsplash.com/photo-1559513493-8ee89c9e69ee?auto=format&fit=crop&w=1400&q=80" alt="Brown lifestyle sneakers arranged in a premium style setup">
-    </figure>
-  </div>
-</section>
-
-<section id="salt" class="section highlight">
-  <div class="section-inner split reverse reveal-seq">
-    <div class="copy">
-      <p class="eyebrow">Salt Artisans</p>
-      <h2>Salt &amp; Artisan Creations</h2>
-      <p>Elegant handcrafted salt and artisan products, naturally beautiful and export-ready. Each piece is unique, reflecting the natural beauty of the earth's minerals.</p>
-    </div>
-    <figure class="media">
-      <img src="https://images.unsplash.com/photo-1579101450104-5890cd7db9ad?auto=format&fit=crop&w=1400&q=80" alt="Warm-lit handcrafted Himalayan salt lamps arranged as an artisan product display">
-    </figure>
-  </div>
-</section>
-
-<section id="ranges" class="section">
+<section id="ranges" class="section highlight">
   <div class="section-inner fade">
-    <p class="eyebrow" style="text-align:center;">Portfolio</p>
-    <h2 style="text-align:center;">Featured Products</h2>
-    <p class="lead">Explore our diverse portfolio of premium manufactured goods.</p>
+    <p class="eyebrow" style="text-align:center;">Catalog</p>
+    <h2 style="text-align:center;">Kitchen Knives &amp; Tools</h2>
 
-    <div class="product-grid">
-      <?php foreach ($featuredProducts as $product): ?>
-        <article class="product-card fade">
-          <figure>
-              <img src="<?= h($product['image_url']) ?>" alt="<?= h($product['name']) ?>">
-              <div class="icons-overlay">
-                <a href="product.php?slug=<?= urlencode($product['slug']) ?>" class="icon-action view-icon" title="View product">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                </a>
-                <button class="icon-action heart-icon" data-id="<?= h((string) $product['id']) ?>" title="Add to favorites">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l8.78-8.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
-                </svg>
-              </button>
-              <button class="icon-action share-icon" data-url="product.php?slug=<?= urlencode($product['slug']) ?>" title="Share product">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="18" cy="5" r="3"></circle>
-                  <circle cx="6" cy="12" r="3"></circle>
-                  <circle cx="18" cy="19" r="3"></circle>
-                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
-                </svg>
-              </button>
-            </div>
-          </figure>
-          <div class="product-card-content">
-            <p class="product-category"><?= h($product['category']) ?></p>
-            <h3><?= h($product['name']) ?></h3>
-            <p><?= h($product['description']) ?></p>
-            <p class="price"><?= h(money((float) $product['price'])) ?></p>
+    <?php if (empty($featuredProducts)): ?>
+      <div style="max-width:620px;margin:30px auto 0;padding:36px 28px;background:var(--card);border-radius:14px;box-shadow:var(--shadow);text-align:center;">
+        <p style="font-size:1.05rem;color:var(--text);margin-bottom:20px;font-weight:500;">
+          <?= h(site_setting('home_empty_featured_text', 'Our first products are coming soon. Ask us about any item on WhatsApp.')) ?>
+        </p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+          <a href="<?= h($waLink) ?>" target="_blank" rel="noopener noreferrer" onclick="trackSiteEvent('whatsapp_click', {location:'homepage_empty'})" class="btn" style="min-height:44px;display:inline-flex;align-items:center;">Ask on WhatsApp</a>
+          <a href="<?= url('corporate-orders.php') ?>" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;">Request a bulk quote</a>
+        </div>
+      </div>
+    <?php else: ?>
+      <div class="product-grid" style="margin-top:32px;">
+        <?php foreach ($featuredProducts as $idx => $product): ?>
+          <?php render_product_card($product, $idx > 0); ?>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+  </div>
+</section>
+
+<?php if (!empty($activeSubcards)): ?>
+<section id="subcategories" class="section">
+  <div class="section-inner fade">
+    <p class="eyebrow" style="text-align:center;">Browse by Range</p>
+    <h2 style="text-align:center;">Active Subcategories</h2>
+    <div class="collection-grid" style="margin-top: 32px;">
+      <?php foreach ($activeSubcards as $sub): ?>
+        <article class="collection-card">
+          <?php if (!empty($sub['image_path'])): ?>
+            <?= render_responsive_image($sub['image_path'], $sub['name'], true) ?>
+          <?php else: ?>
+            <div style="width:100%;height:260px;background:#e5e7eb;display:flex;align-items:center;justify-content:center;color:#4b5563;font-weight:700;">Photo coming soon</div>
+          <?php endif; ?>
+          <div class="collection-overlay">
+            <h3><?= h($sub['name']) ?></h3>
+            <a href="<?= h(url($sub['parent_slug'] . '/' . $sub['slug'])) ?>" class="btn">View Range</a>
           </div>
-          <form method="post" action="cart.php" class="bucket-form">
-            <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-            <input type="hidden" name="action" value="add">
-            <input type="hidden" name="product_id" value="<?= h((string) $product['id']) ?>">
-            <input type="hidden" name="quantity" value="1">
-            <button type="submit" class="product-bucket">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path>
-                <line x1="3" y1="6" x2="21" y2="6"></line>
-                <path d="M16 10a4 4 0 0 1-8 0"></path>
-              </svg>
-              Add to Bucket
-            </button>
-          </form>
         </article>
       <?php endforeach; ?>
     </div>
   </div>
 </section>
+<?php endif; ?>
 
-<section id="contact" class="section inquiry highlight fade">
-  <div class="section-inner" style="text-align:center;">
-    <p class="eyebrow">Inquiries</p>
-    <h2>Partner With Excellence</h2>
-    <p class="lead">Need custom quantities or export discussions? Reach us directly and we will respond quickly.</p>
-    <a href="contact.php" class="cta-btn">Contact Us</a>
+<section id="corporate-cta" class="section inquiry highlight fade">
+  <div class="section-inner" style="text-align:center;max-width:740px;margin:0 auto;">
+    <p class="eyebrow"><?= h(site_setting('home_bulk_eyebrow', 'B2B & Gifting')) ?></p>
+    <h2><?= h(site_setting('home_bulk_heading', 'Corporate and bulk orders')) ?></h2>
+    <p class="lead"><?= h(site_setting('home_bulk_text', 'We supply kitchen knives for companies, hotels, restaurants, schools and gifting.')) ?></p>
+    <a href="<?= url('corporate-orders.php') ?>" class="cta-btn" style="min-height:44px;display:inline-flex;align-items:center;">
+      <?= h(site_setting('home_bulk_cta_text', 'Request a bulk quote')) ?>
+    </a>
   </div>
 </section>
 
-<section id="collections" class="section highlight">
-  <div class="section-inner fade">
-    <p class="eyebrow" style="text-align:center;">Our Collections</p>
-    <h2 style="text-align:center;">Explore Our Curated Ranges</h2>
-    <div class="collection-grid" style="margin-top: 40px;">
-      <article class="collection-card">
-        <img src="https://images.unsplash.com/photo-1594913785162-e6785b48dc51?auto=format&fit=crop&w=1200&q=80" alt="Luxury Cutlery Collection">
-        <div class="collection-overlay">
-          <h3>Luxury Cutlery</h3>
-          <a href="products.php?category=Cutlery" class="btn">View Collection</a>
-        </div>
-      </article>
-      <article class="collection-card">
-        <img src="https://images.unsplash.com/photo-1515488764276-beab7607c1e6?auto=format&fit=crop&w=1200&q=80" alt="Artisan Salt Collection">
-        <div class="collection-overlay">
-          <h3>Artisan Salt</h3>
-          <a href="products.php?category=Salt Artisans" class="btn">View Collection</a>
-        </div>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section id="faqs" class="section highlight">
+<?php if (!empty($faqs)): ?>
+<section id="faqs" class="section">
   <div class="section-inner fade">
     <p class="eyebrow" style="text-align:center;">Assistance</p>
     <h2 style="text-align:center;">Frequently Asked Questions</h2>
     <div class="faq-section" style="margin-top: 40px;">
-      <div class="faq-item">
-        <button class="faq-question">How do I place an order? <span>+</span></button>
-        <div class="faq-answer">
-          <p>Browse our collection, add items to your bucket, and proceed to checkout. We accept various payment methods for your convenience.</p>
+      <?php foreach ($faqs as $fItem):
+        $qText = trim((string) ($fItem['q'] ?? ''));
+        $aText = confirmed_text_or_empty((string) ($fItem['a'] ?? ''));
+        if ($qText === '' || $aText === '') continue;
+      ?>
+        <div class="faq-item">
+          <button class="faq-question"><?= h($qText) ?> <span>+</span></button>
+          <div class="faq-answer">
+            <p><?= h($aText) ?></p>
+          </div>
         </div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-question">What is your shipping policy? <span>+</span></button>
-        <div class="faq-answer">
-          <p>We offer reliable shipping options both locally and internationally. Delivery times vary based on your location and order volume.</p>
-        </div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-question">Can I request custom product quantities? <span>+</span></button>
-        <div class="faq-answer">
-          <p>Yes, for bulk or custom inquiries, please reach out to us via our contact form or WhatsApp. We specialize in export and wholesale.</p>
-        </div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-question">Do you offer returns or refunds? <span>+</span></button>
-        <div class="faq-answer">
-          <p>Our commitment is to your satisfaction. Please refer to our Refund & Return policy linked in the footer for detailed information.</p>
-        </div>
-      </div>
+      <?php endforeach; ?>
     </div>
   </div>
 </section>
+<?php endif; ?>
 
-<section id="website-reviews" class="section">
+<?php if (site_setting_bool('show_testimonials', false)): ?>
+<section id="website-reviews" class="section highlight">
   <div class="section-inner fade">
-    <p class="eyebrow" style="text-align:center;">Testimonials</p>
+    <p class="eyebrow" style="text-align:center;">Feedback</p>
     <h2 style="text-align:center;">Share Your Experience</h2>
-    
     <?php if (is_logged_in()): ?>
       <div class="review-form-container" style="max-width: 600px; margin: 40px auto 0;">
-        <p class="lead" style="margin-bottom: 30px;">Your feedback helps us grow. Please share your thoughts about our website and service.</p>
         <form method="post" action="index.php" class="review-form">
+          <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
           <input type="hidden" name="action" value="submit_website_review">
           <div class="rating-input" style="margin-bottom: 20px;">
             <label style="font-weight: 700; color: var(--brand);">Rating:</label>
             <div class="star-rating">
               <?php for ($i = 5; $i >= 1; $i--): ?>
                 <input type="radio" id="website_star<?= $i ?>" name="rating" value="<?= $i ?>" <?= $i === 5 ? 'checked' : '' ?>>
-                <label for="website_star<?= $i ?>" title="<?= $i ?> stars">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
-                </label>
+                <label for="website_star<?= $i ?>" title="<?= $i ?> stars">★</label>
               <?php endfor; ?>
             </div>
           </div>
           <div class="form-group">
-            <textarea name="comment" class="input" placeholder="Share your experience with our website..." rows="4" required></textarea>
+            <textarea name="comment" class="input" placeholder="Share your experience..." rows="4" required></textarea>
           </div>
-          <button type="submit" class="btn" style="width: 100%; margin-top: 20px;">Submit Testimonial</button>
+          <button type="submit" class="btn" style="width: 100%; margin-top: 20px;">Submit Review</button>
         </form>
-      </div>
-    <?php else: ?>
-      <div class="review-login-prompt" style="text-align: center; padding: 40px; background: var(--bg-soft); border-radius: 16px; max-width: 600px; margin: 0 auto;">
-        <p class="muted">Please <a href="login.php" style="color: var(--premium); font-weight: 700; text-decoration: underline;">login</a> to share your testimonial with us.</p>
       </div>
     <?php endif; ?>
   </div>
 </section>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

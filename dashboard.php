@@ -36,7 +36,8 @@ $recentOrdersStmt = $pdo->prepare(
 $recentOrdersStmt->execute([':user_id' => $user['id']]);
 $recentOrders = $recentOrdersStmt->fetchAll();
 
-$pageTitle = 'Dashboard | ' . APP_NAME;
+$forceNoindex = true;
+$pageTitle = 'Dashboard | ' . site_setting('site_name', APP_NAME);
 $pageDescription = 'User dashboard for profile stats and recent orders.';
 
 include __DIR__ . '/includes/header.php';

@@ -85,7 +85,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'Your Cart | ' . APP_NAME;
+$forceNoindex = true;
+$pageTitle = 'Your Cart | ' . site_setting('site_name', APP_NAME);
 $pageDescription = 'Review and update your shopping cart before checkout.';
 
 $items = load_cart_items($pdo);

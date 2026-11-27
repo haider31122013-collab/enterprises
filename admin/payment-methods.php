@@ -1,29 +1,32 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $pageTitle = 'Payment Methods | Admin';
 
-// Handle Delete
-if (isset($_GET['delete'])) {
+// Handle POST Actions (Delete / Toggle / Add / Update)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     enforce_csrf();
-    $id = (int)$_GET['delete'];
-    $stmt = $pdo->prepare('DELETE FROM payment_methods WHERE id = ?');
-    $stmt->execute([$id]);
-    set_flash('success', 'Payment method deleted successfully.');
-    redirect('payment-methods.php');
+    $action = (string) $_POST['action'];
+
+    if ($action === 'delete') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('DELETE FROM payment_methods WHERE id = ?')->execute([$id]);
+        log_audit($pdo, 'delete_payment_method', 'payment_method', $id, "Deleted payment method #{$id}");
+        set_flash('success', 'Payment method deleted successfully.');
+        redirect('payment-methods.php');
+    }
+
+    if ($action === 'toggle') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('UPDATE payment_methods SET active = IF(active = 1, 0, 1), updated_at = NOW() WHERE id = ?')->execute([$id]);
+        log_audit($pdo, 'toggle_payment_method', 'payment_method', $id, "Toggled payment method #{$id} active status");
+        set_flash('success', 'Payment method status updated.');
+        redirect('payment-methods.php');
+    }
 }
 
-// Handle Toggle Active
-if (isset($_GET['toggle'])) {
-    $id = (int)$_GET['toggle'];
-    $stmt = $pdo->prepare('UPDATE payment_methods SET active = IF(active = 1, 0, 1), updated_at = NOW() WHERE id = ?');
-    $stmt->execute([$id]);
-    set_flash('success', 'Payment method status updated.');
-    redirect('payment-methods.php');
-}
-
-// Handle Add / Edit
+// Handle Add / Edit fetch
 $editMethod = null;
 if (isset($_GET['edit'])) {
     $id = (int)$_GET['edit'];
@@ -32,7 +35,7 @@ if (isset($_GET['edit'])) {
     $editMethod = $stmt->fetch();
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array($_POST['action'], ['add', 'update'], true)) {
     enforce_csrf();
     $action = $_POST['action'];
 
@@ -126,20 +129,7 @@ $paymentMethods = $pdo->query('SELECT * FROM payment_methods ORDER BY sort_order
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item active">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
     <header class="admin-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
@@ -332,20 +322,26 @@ include __DIR__ . '/../includes/header.php';
                   <?php endif; ?>
                 </td>
                 <td>
-                  <a href="payment-methods.php?toggle=<?= (int)$pm['id'] ?>" title="Click to toggle status" style="text-decoration: none;">
-                    <?php if ((int)$pm['active'] === 1): ?>
-                      <span class="badge paid" style="cursor: pointer;">Active</span>
-                    <?php else: ?>
-                      <span class="badge role-admin" style="cursor: pointer; background: #e5e7eb; color: #4b5563;">Disabled</span>
-                    <?php endif; ?>
-                  </a>
+                  <form method="post" action="payment-methods.php" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                    <input type="hidden" name="action" value="toggle">
+                    <input type="hidden" name="id" value="<?= (int)$pm['id'] ?>">
+                    <button type="submit" title="Click to toggle status" style="background:none;border:none;padding:0;cursor:pointer;">
+                      <?php if ((int)$pm['active'] === 1): ?>
+                        <span class="badge paid">Active</span>
+                      <?php else: ?>
+                        <span class="badge role-admin" style="background: #e5e7eb; color: #4b5563;">Disabled</span>
+                      <?php endif; ?>
+                    </button>
+                  </form>
                 </td>
                 <td>
                   <div style="display: flex; gap: 8px;">
                     <a href="payment-methods.php?edit=<?= (int)$pm['id'] ?>" class="btn small-btn" style="padding: 6px 12px; font-size: 0.8rem; text-decoration: none;">Edit</a>
-                    <form method="get" action="payment-methods.php" onsubmit="return confirm('Are you sure you want to delete payment method \'<?= h(addslashes($pm['name'])) ?>\'?');" style="display: inline;">
+                    <form method="post" action="payment-methods.php" onsubmit="return confirm('Are you sure you want to delete payment method \'<?= h(addslashes($pm['name'])) ?>\'?');" style="display: inline;">
                       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                      <input type="hidden" name="delete" value="<?= (int)$pm['id'] ?>">
+                      <input type="hidden" name="action" value="delete">
+                      <input type="hidden" name="id" value="<?= (int)$pm['id'] ?>">
                       <button type="submit" class="btn small-btn" style="padding: 6px 12px; font-size: 0.8rem; background: #DC2626; color: #fff;">Delete</button>
                     </form>
                   </div>

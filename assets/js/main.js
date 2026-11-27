@@ -177,7 +177,9 @@ document.addEventListener("DOMContentLoaded", () => {
       formData.append('action', 'toggle');
       formData.append('product_id', productId);
 
-      fetch('favorites.php', {
+      const favUrl = document.querySelector('a[href$="favorites.php"]')?.getAttribute('href') || '/favorites.php';
+
+      fetch(favUrl, {
         method: 'POST',
         headers: {
           'X-Requested-With': 'XMLHttpRequest'
@@ -259,15 +261,16 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // AJAX Add to Cart
-  document.querySelectorAll('form[action="cart.php"]').forEach(form => {
+  document.querySelectorAll('form[action$="cart.php"]').forEach(form => {
     form.addEventListener('submit', (e) => {
       const action = form.querySelector('input[name="action"]')?.value;
       if (action !== 'add') return;
 
       e.preventDefault();
       const formData = new FormData(form);
+      const cartUrl = form.getAttribute('action') || '/cart.php';
       
-      fetch('cart.php', {
+      fetch(cartUrl, {
         method: 'POST',
         headers: {
           'X-Requested-With': 'XMLHttpRequest'
@@ -284,7 +287,7 @@ document.addEventListener("DOMContentLoaded", () => {
           const originalText = btn.innerHTML;
           btn.innerHTML = '✓ Added';
           btn.style.background = '#2b7a4b';
-          showNotification("Product added to bucket!", "success");
+          showNotification("Product added to cart!", "success");
           
           setTimeout(() => {
             btn.innerHTML = originalText;

@@ -41,8 +41,9 @@ if ($orders !== []) {
     }
 }
 
-$pageTitle = 'My Orders | ' . APP_NAME;
-$pageDescription = 'View all orders you placed on Resources Enterprises ecommerce store.';
+$forceNoindex = true;
+$pageTitle = 'My Orders | ' . site_setting('site_name', APP_NAME);
+$pageDescription = 'Track your orders placed on ' . site_setting('site_name', APP_NAME) . '.';
 
 include __DIR__ . '/includes/header.php';
 ?>

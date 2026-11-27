@@ -3,18 +3,36 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/bootstrap.php';
 
-require_login();
+$accountsEnabled = site_setting_bool('show_customer_accounts', true);
+$user = is_logged_in() ? current_user($pdo) : null;
 
-$items = load_cart_items($pdo);
-if ($items === []) {
-    set_flash('error', 'Your cart is empty. Add products before checkout.');
-    redirect('products.php');
+$placedGuestOrderId = (int) ($_GET['placed'] ?? 0);
+$guestReceipt = null;
+if (!$user && $placedGuestOrderId > 0 && $placedGuestOrderId === (int) ($_SESSION['last_guest_order_id'] ?? 0)) {
+    $oStmt = $pdo->prepare('SELECT * FROM orders WHERE id = ? LIMIT 1');
+    $oStmt->execute([$placedGuestOrderId]);
+    $guestReceipt = $oStmt->fetch() ?: null;
+    if ($guestReceipt) {
+        $oiStmt = $pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC');
+        $oiStmt->execute([$placedGuestOrderId]);
+        $guestReceipt['items'] = $oiStmt->fetchAll();
+    }
 }
 
-$user = current_user($pdo);
-$subtotal = cart_subtotal($items);
+if ($user === null && $guestReceipt === null && $accountsEnabled) {
+    require_login();
+}
+
+$items = $guestReceipt ? [] : load_cart_items($pdo);
+if ($items === [] && $guestReceipt === null) {
+    set_flash('error', 'Your cart is empty. Add products before checkout.');
+    redirect(url('products.php'));
+}
+
+$subtotal = $guestReceipt ? (float) $guestReceipt['total_amount'] : cart_subtotal($items);
 
 $shippingName = trim((string) ($user['full_name'] ?? ''));
+$shippingEmail = trim((string) ($user['email'] ?? ''));
 $shippingPhone = trim((string) ($user['phone'] ?? ''));
 $shippingAddress = trim((string) ($user['address'] ?? ''));
 $notes = '';
@@ -48,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     enforce_csrf();
 
     $shippingName = trim((string) ($_POST['shipping_name'] ?? ''));
+    $shippingEmail = $user ? (string) ($user['email'] ?? '') : strtolower(trim((string) ($_POST['shipping_email'] ?? '')));
     $shippingPhone = trim((string) ($_POST['shipping_phone'] ?? ''));
     $shippingAddress = trim((string) ($_POST['shipping_address'] ?? ''));
     $notes = trim((string) ($_POST['notes'] ?? ''));
@@ -62,6 +81,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Shipping name is required.';
     }
 
+    if (!$user && !filter_var($shippingEmail, FILTER_VALIDATE_EMAIL)) {
+        $errors[] = 'Valid email address is required for order confirmation.';
+    }
+
     if ($shippingPhone === '') {
         $errors[] = 'Phone number is required.';
     }
@@ -74,6 +97,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->beginTransaction();
 
+            $orderUserId = $user ? (int) $user['id'] : 0;
+            if ($orderUserId === 0) {
+                $existingGuest = $pdo->prepare('SELECT id FROM users WHERE email = :em LIMIT 1');
+                $existingGuest->execute([':em' => $shippingEmail]);
+                $orderUserId = (int) ($existingGuest->fetchColumn() ?: 0);
+                if ($orderUserId === 0) {
+                    $insGuest = $pdo->prepare(
+                        'INSERT INTO users (full_name, email, phone, address, password_hash, role, email_verified, created_at)
+                         VALUES (:fn, :em, :ph, :ad, :pw, "user", 1, NOW())'
+                    );
+                    $insGuest->execute([
+                        ':fn' => $shippingName,
+                        ':em' => $shippingEmail,
+                        ':ph' => $shippingPhone,
+                        ':ad' => $shippingAddress,
+                        ':pw' => password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT),
+                    ]);
+                    $orderUserId = (int) $pdo->lastInsertId();
+                }
+            }
+
             $paymentStatus = 'pending';
 
             $orderStmt = $pdo->prepare(
@@ -82,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             $orderStmt->execute([
-                ':user_id' => $user['id'],
+                ':user_id' => $orderUserId,
                 ':status' => 'Placed',
                 ':total_amount' => $subtotal,
                 ':payment_method' => $paymentMethod,
@@ -148,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($paymentMethod === 'bank_transfer' && !empty($selectedMethodObj['account_number'])) {
-                set_flash('success', 'Order #' . $orderId . ' placed successfully! Please transfer the payment to ' . ($selectedMethodObj['account_title'] ?: 'Resources Enterprises') . ' (IBAN: ' . $selectedMethodObj['account_number'] . ').');
+                set_flash('success', 'Order #' . $orderId . ' placed successfully! Please transfer the payment to ' . ($selectedMethodObj['account_title'] ?: site_setting('site_name', 'Resources Enterprises')) . ' (IBAN: ' . $selectedMethodObj['account_number'] . ').');
             } elseif ($paymentMethod === 'jazzcash') {
                 set_flash('success', 'Order #' . $orderId . ' placed successfully. Please complete your JazzCash/Raast payment using TILL ID or QR code.');
             } elseif ($paymentMethod === 'cod') {
@@ -156,7 +200,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 set_flash('success', 'Order #' . $orderId . ' placed successfully via ' . ($selectedMethodObj['name'] ?? 'selected method') . '.');
             }
-            redirect('orders.php');
+
+            // Send transactional Order Confirmation email to customer + store notification email
+            $siteTitle = site_setting('site_name', APP_NAME);
+            $itemsHtml = '';
+            foreach ($items as $it) {
+                $itemsHtml .= '<tr>'
+                    . '<td style="padding:8px;border:1px solid #ddd;">' . h($it['name']) . '</td>'
+                    . '<td style="padding:8px;border:1px solid #ddd;text-align:center;">' . h((string) $it['quantity']) . '</td>'
+                    . '<td style="padding:8px;border:1px solid #ddd;text-align:right;">' . h(money((float) $it['line_total'])) . '</td>'
+                    . '</tr>';
+            }
+
+            $pmName = $selectedMethodObj['name'] ?? strtoupper($paymentMethod);
+            $paymentExtra = '';
+            if (!empty($selectedMethodObj['account_number'])) {
+                $paymentExtra .= '<p><strong>Account Title:</strong> ' . h((string) ($selectedMethodObj['account_title'] ?? $siteTitle))
+                    . '<br><strong>IBAN / Account:</strong> ' . h((string) $selectedMethodObj['account_number']) . '</p>';
+            }
+
+            $orderEmailHtml = '<div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;color:#222;">'
+                . '<h2 style="color:#2d1a22;">Order Confirmation #' . $orderId . '</h2>'
+                . '<p>Hi ' . h($shippingName) . ',</p>'
+                . '<p>Thank you for ordering from <strong>' . h($siteTitle) . '</strong>. Here is a summary of your order:</p>'
+                . '<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:16px 0;">'
+                . '<thead><tr style="background:#f8f4f6;"><th style="padding:8px;border:1px solid #ddd;text-align:left;">Product</th><th style="padding:8px;border:1px solid #ddd;">Qty</th><th style="padding:8px;border:1px solid #ddd;text-align:right;">Amount</th></tr></thead>'
+                . '<tbody>' . $itemsHtml . '</tbody>'
+                . '<tfoot><tr><td colspan="2" style="padding:10px;border:1px solid #ddd;text-align:right;"><strong>Total:</strong></td><td style="padding:10px;border:1px solid #ddd;text-align:right;"><strong>' . h(money((float) $subtotal)) . '</strong></td></tr></tfoot>'
+                . '</table>'
+                . '<p><strong>Payment Method:</strong> ' . h($pmName) . ($transactionId !== '' ? ' (Ref: ' . h($transactionId) . ')' : '') . '</p>'
+                . $paymentExtra
+                . '<p><strong>Shipping To:</strong><br>' . h($shippingName) . '<br>' . h($shippingPhone) . '<br>' . nl2br(h($shippingAddress)) . '</p>'
+                . '</div>';
+
+            $mailErr = null;
+            if ($shippingEmail !== '' && filter_var($shippingEmail, FILTER_VALIDATE_EMAIL)) {
+                send_site_email($pdo, $shippingEmail, "Order Confirmation #{$orderId} — {$siteTitle}", $orderEmailHtml, null, $mailErr);
+            }
+            $ownerEmail = trim(site_setting('notification_email', site_setting('footer_email', '')));
+            if ($ownerEmail !== '' && filter_var($ownerEmail, FILTER_VALIDATE_EMAIL)) {
+                send_site_email($pdo, $ownerEmail, "New Order #{$orderId} ({$shippingName}) — " . money((float) $subtotal), $orderEmailHtml, $shippingEmail ?: null, $mailErr);
+            }
+
+            if (!$user) {
+                $_SESSION['last_guest_order_id'] = $orderId;
+                redirect(url('checkout.php?placed=' . $orderId));
+            }
+            redirect(url('orders.php'));
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -172,18 +262,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'Checkout | ' . APP_NAME;
+$forceNoindex = true;
+$pageTitle = 'Checkout | ' . site_setting('site_name', APP_NAME);
 $pageDescription = 'Complete your order and submit shipping details.';
 
 include __DIR__ . '/includes/header.php';
 ?>
 <section class="page-hero fade">
   <div class="section-inner">
-    <p class="eyebrow">Final Step</p>
-    <h2>Checkout</h2>
-    <p>Submit your shipping details and select payment method to complete your order.</p>
+    <p class="eyebrow"><?= $guestReceipt ? 'Order Confirmed' : 'Final Step' ?></p>
+    <h2><?= $guestReceipt ? ('Order #' . h((string) $guestReceipt['id']) . ' Received') : 'Checkout' ?></h2>
+    <p><?= $guestReceipt ? 'Thank you for your order. We have recorded your details below.' : 'Submit your shipping details and select payment method to complete your order.' ?></p>
   </div>
 </section>
+
+<?php if ($guestReceipt): ?>
+<section class="section">
+  <div class="section-inner" style="max-width:760px;margin:0 auto;">
+    <article class="panel" style="padding:36px;border-radius:16px;background:#fff;border:1px solid var(--line);box-shadow:var(--shadow);">
+      <h3 style="font-family:'Playfair Display',serif;font-size:1.7rem;margin-bottom:14px;color:var(--brand);">Order Summary</h3>
+      <p style="margin-bottom:18px;">
+        <strong>Recipient:</strong> <?= h($guestReceipt['shipping_name']) ?> (<?= h($guestReceipt['shipping_phone']) ?>)<br>
+        <strong>Address:</strong> <?= h($guestReceipt['shipping_address']) ?><br>
+        <strong>Payment Method:</strong> <?= h(strtoupper((string) $guestReceipt['payment_method'])) ?>
+      </p>
+      <ul style="list-style:none;padding:0;margin:0 0 20px;">
+        <?php foreach ($guestReceipt['items'] as $gi): ?>
+          <li style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);">
+            <span><?= h($gi['product_name']) ?> &times; <?= h((string) $gi['quantity']) ?></span>
+            <strong><?= h(money((float) $gi['line_total'])) ?></strong>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+      <div style="display:flex;justify-content:space-between;font-size:1.2rem;font-weight:800;margin-bottom:24px;">
+        <span>Total</span>
+        <span><?= h(money((float) $guestReceipt['total_amount'])) ?></span>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="<?= h(url('kitchen-knives')) ?>" class="btn">Continue Shopping</a>
+        <a href="<?= h(url('contact.php')) ?>" class="btn btn-outline">Contact Support</a>
+      </div>
+    </article>
+  </div>
+</section>
+<?php include __DIR__ . '/includes/footer.php'; return; endif; ?>
 
 <section class="cart-grid" style="padding-top: 40px;">
   <article class="panel fade">
@@ -197,6 +319,11 @@ include __DIR__ . '/includes/header.php';
 
     <form method="post" action="checkout.php" id="checkoutForm">
       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+
+      <?php if (!$user): ?>
+        <label class="input-label" for="shipping_email">Email Address (for order receipt) *</label>
+        <input class="input" id="shipping_email" name="shipping_email" type="email" value="<?= h($shippingEmail) ?>" placeholder="you@example.com" required>
+      <?php endif; ?>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
         <div>
@@ -364,8 +491,9 @@ include __DIR__ . '/includes/header.php';
       <?php foreach ($items as $item): ?>
         <li class="order-item" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line);">
           <div style="display: flex; align-items: center; gap: 12px;">
-            <?php if (!empty($item['image_url'])): ?>
-              <img src="<?= h(url($item['image_url'])) ?>" alt="<?= h($item['name']) ?>" style="width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line);">
+            <?php $sumImg = public_product_image($item['image_url'] ?? ''); ?>
+            <?php if ($sumImg !== null): ?>
+              <img src="<?= h(url($sumImg)) ?>" alt="<?= h($item['name']) ?>" style="width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line);">
             <?php endif; ?>
             <span style="font-weight: 600; color: var(--brand);">
               <?= h($item['name']) ?> <span style="color: var(--muted); font-weight: 500; margin-left: 6px;">x<?= h((string) $item['quantity']) ?></span>

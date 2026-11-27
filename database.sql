@@ -235,16 +235,10 @@ WHERE (SELECT c.cnt FROM (SELECT COUNT(*) AS cnt FROM users) AS c) = 0;
 -- Seed products - only when the catalog is empty
 -- ---------------------------------------------------------------------------
 INSERT INTO products (name, slug, category, description, price, stock, image_url, active, created_at)
-SELECT s.name, s.slug, s.category, s.description, s.price, s.stock, s.image_url, 1, NOW()
+SELECT s.name, s.slug, s.category, s.description, s.price, s.stock, s.image_url, 0, NOW()
 FROM (
-    SELECT 'Premium Chef Knife Set' AS name, 'premium-chef-knife-set' AS slug, 'Cutlery' AS category, 'Precision-forged stainless steel knives for professional kitchens and premium retail lines.' AS description, 149.00 AS price, 120 AS stock, 'https://images.unsplash.com/photo-1507648154934-f230d5bd6942?auto=format&fit=crop&w=1400&q=80' AS image_url
-    UNION ALL SELECT 'Craft Utility Blade Collection', 'craft-utility-blade-collection', 'Cutlery', 'Durable utility blades with balanced grip and anti-rust finish for daily heavy use.', 89.00, 160, 'https://images.unsplash.com/photo-1580802849130-0f4bc9e1a45b?auto=format&fit=crop&w=1200&q=80'
-    UNION ALL SELECT 'Urban Comfort Sneakers', 'urban-comfort-sneakers', 'Footwear', 'Lifestyle sneakers designed for all-day comfort with export-grade stitching and sole grip.', 129.00, 200, 'https://images.unsplash.com/photo-1559513493-8ee89c9e69ee?auto=format&fit=crop&w=1400&q=80'
-    UNION ALL SELECT 'Trail Runner Performance Shoes', 'trail-runner-performance-shoes', 'Footwear', 'Lightweight and breathable performance shoes with shock absorption and reinforced support.', 139.00, 150, 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=1400&q=80'
-    UNION ALL SELECT 'Himalayan Salt Lamp Duo', 'himalayan-salt-lamp-duo', 'Salt Artisans', 'Handcrafted lamp pair with natural warm tones, ideal for retail, gifting, and decor programs.', 79.00, 180, 'https://images.unsplash.com/photo-1579101450104-5890cd7db9ad?auto=format&fit=crop&w=1400&q=80'
-    UNION ALL SELECT 'Salt Serving Bowl Set', 'salt-serving-bowl-set', 'Salt Artisans', 'Food-safe salt serving bowl set crafted for premium dining and hospitality collections.', 69.00, 140, 'https://images.unsplash.com/photo-1579101450453-c9fb7b8a490d?auto=format&fit=crop&w=1200&q=80'
-    UNION ALL SELECT 'Modern Ceramic Dinner Set', 'modern-ceramic-dinner-set', 'Ceramics', 'Minimal ceramic dinnerware set for modern homes, cafes, and hotel supply programs.', 119.00, 170, 'https://images.unsplash.com/photo-1610701596007-11502861dcfa?auto=format&fit=crop&w=1200&q=80'
-    UNION ALL SELECT 'Artisan Glazed Mug Pack', 'artisan-glazed-mug-pack', 'Ceramics', 'Set of handcrafted mugs with premium glaze finish suitable for retail and custom branding.', 59.00, 220, 'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=1200&q=80'
+    SELECT 'Chef Knife' AS name, 'chef-knife' AS slug, 'Kitchen Knives' AS category, 'Kitchen knife from Wazirabad, Pakistan. Confirm specifications in Admin Panel before publishing.' AS description, 149.00 AS price, 120 AS stock, '' AS image_url
+    UNION ALL SELECT 'Craft Utility Knife', 'craft-utility-knife', 'Kitchen Knives', 'Utility knife from Wazirabad, Pakistan. Confirm specifications in Admin Panel before publishing.', 89.00, 160, ''
 ) AS s
 WHERE (SELECT c.cnt FROM (SELECT COUNT(*) AS cnt FROM products) AS c) = 0;
 
@@ -289,5 +283,92 @@ FROM (
     UNION ALL SELECT 'ZAR', 'South African Rand', 'R ', 'before', 2, 0, 21
 ) AS s
 WHERE (SELECT c.cnt FROM (SELECT COUNT(*) AS cnt FROM currencies) AS c) = 0;
+
+-- ---------------------------------------------------------------------------
+-- Enterprise CMS, Categories, Redirects, Quotes, Audit Logs & Rate Limits
+-- (Also idempotently applied by includes/schema_upgrade.php on startup)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS site_settings (
+    setting_key VARCHAR(120) PRIMARY KEY,
+    setting_value LONGTEXT NOT NULL,
+    setting_group VARCHAR(60) NOT NULL DEFAULT 'general',
+    updated_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    slug VARCHAR(150) NOT NULL UNIQUE,
+    parent_id INT DEFAULT NULL,
+    intro_heading VARCHAR(255) DEFAULT NULL,
+    description LONGTEXT DEFAULT NULL,
+    image_url VARCHAR(500) DEFAULT NULL,
+    seo_title VARCHAR(255) DEFAULT NULL,
+    seo_description VARCHAR(500) DEFAULT NULL,
+    status ENUM('active', 'hidden', 'archived') NOT NULL DEFAULT 'hidden',
+    is_draft TINYINT(1) NOT NULL DEFAULT 0,
+    sort_order INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME DEFAULT NULL,
+    KEY idx_cat_parent (parent_id),
+    KEY idx_cat_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS url_redirects (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    old_path VARCHAR(255) NOT NULL UNIQUE,
+    new_path VARCHAR(255) NOT NULL,
+    status_code INT NOT NULL DEFAULT 301,
+    created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS product_categories (
+    product_id INT NOT NULL,
+    category_id INT NOT NULL,
+    is_primary TINYINT(1) NOT NULL DEFAULT 0,
+    PRIMARY KEY (product_id, category_id),
+    KEY idx_pc_cat (category_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS corporate_quotes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    company_name VARCHAR(255) NOT NULL,
+    contact_person VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    whatsapp VARCHAR(50) NOT NULL,
+    country VARCHAR(100) NOT NULL,
+    product_interest VARCHAR(255) DEFAULT NULL,
+    quantity VARCHAR(100) NOT NULL,
+    delivery_deadline VARCHAR(100) DEFAULT NULL,
+    engraving_required TINYINT(1) NOT NULL DEFAULT 0,
+    message TEXT NOT NULL,
+    status ENUM('new', 'replied', 'closed') NOT NULL DEFAULT 'new',
+    created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT DEFAULT NULL,
+    user_name VARCHAR(200) DEFAULT NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id INT DEFAULT NULL,
+    summary TEXT NOT NULL,
+    old_value LONGTEXT DEFAULT NULL,
+    new_value LONGTEXT DEFAULT NULL,
+    ip_address VARCHAR(45) DEFAULT NULL,
+    created_at DATETIME NOT NULL,
+    KEY idx_audit_entity (entity_type, entity_id),
+    KEY idx_audit_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    rate_key VARCHAR(150) NOT NULL UNIQUE,
+    ip_address VARCHAR(45) NOT NULL,
+    attempts INT NOT NULL DEFAULT 1,
+    first_attempt_at DATETIME NOT NULL,
+    locked_until DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 

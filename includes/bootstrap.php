@@ -1,13 +1,18 @@
 <?php
 declare(strict_types=1);
 
+$isLocalEnv = PHP_SAPI === 'cli'
+    || ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
+    || ($_SERVER['REMOTE_ADDR'] ?? '') === '::1'
+    || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'] ?? '')[0]), ['localhost', '127.0.0.1'], true);
+
 error_reporting(E_ALL);
-ini_set('display_errors', '1');
+ini_set('display_errors', $isLocalEnv ? '1' : '0');
+ini_set('log_errors', '1');
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     // Only use custom session path on local XAMPP to avoid "missing tmp" errors.
     // Live hosting will use the server's default session path.
-    // (REMOTE_ADDR is missing when scripts run from the CLI.)
     $remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '';
     if (PHP_SAPI === 'cli' || $remoteAddr === '127.0.0.1' || $remoteAddr === '::1') {
         $sessionPath = __DIR__ . '/../sessions';
@@ -16,15 +21,23 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
         }
         session_save_path($sessionPath);
     }
+
+    if (PHP_SAPI !== 'cli') {
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['SERVER_PORT'] ?? '') === '443')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => $isHttps,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
     session_start();
 }
 
 const APP_NAME = 'Resources Enterprises';
-
-$isLocalEnv = PHP_SAPI === 'cli'
-    || ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1' 
-    || ($_SERVER['REMOTE_ADDR'] ?? '') === '::1' 
-    || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'] ?? '')[0]), ['localhost', '127.0.0.1'], true);
 
 if ($isLocalEnv && file_exists(__DIR__ . '/config.local.php')) {
     require_once __DIR__ . '/config.local.php';
@@ -41,26 +54,45 @@ try {
     ];
     $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
 } catch (PDOException $e) {
-    $localSetupUrl = 'setup_local_database.php';
-    $isLocal = ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1' || ($_SERVER['REMOTE_ADDR'] ?? '') === '::1' || str_contains(($_SERVER['HTTP_HOST'] ?? ''), 'localhost');
-    echo "<div style='max-width:700px;margin:40px auto;padding:30px;background:#fff;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.1);font-family:Arial,sans-serif;'>";
-    echo "<h2 style='color:#5D100B;margin-top:0;'>🔌 Database Connection Failed</h2>";
-    echo "<p style='color:#666;line-height:1.6;'>Error: " . htmlspecialchars($e->getMessage()) . "</p>";
-    if ($isLocal) {
-        echo "<div style='background:#fff8e1;padding:18px;border-left:4px solid #FFB300;border-radius:6px;margin:20px 0;'>";
-        echo "<h3 style='margin:0 0 10px;color:#795548;'>💡 Local Setup Detected</h3>";
-        echo "<p style='margin:0 0 12px;'>Run the local database setup script to create everything automatically:</p>";
-        echo "<a href='$localSetupUrl' style='display:inline-block;background:#5D100B;color:#fff;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:700;'>🚀 Run Local Setup</a>";
+    error_log('Database connection error: ' . $e->getMessage());
+    if (!$isLocalEnv) {
+        http_response_code(503);
+        echo "<div style='max-width:600px;margin:60px auto;padding:30px;background:#fff;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.08);font-family:Arial,sans-serif;text-align:center;'>";
+        echo "<h2 style='color:#2d1a22;margin-top:0;'>Temporarily Unavailable</h2>";
+        echo "<p style='color:#666;line-height:1.6;'>We are performing brief maintenance. Please try again in a few moments.</p>";
         echo "</div>";
+        exit(1);
     }
-    echo "<div style='background:#f5f5f5;padding:18px;border-radius:6px;margin-top:20px;'>";
-    echo "<h4 style='margin:0 0 10px;color:#333;'>Manual Steps:</h4>";
-    echo "<ol style='margin:0;padding-left:20px;color:#666;line-height:1.8;'>";
-    echo "<li>Start MySQL service (XAMPP/WAMP)</li>";
-    echo "<li>Create database: <code style='background:#fff;padding:2px 6px;border-radius:4px;'>enterprise_db</code></li>";
-    echo "<li>Run setup script or migrations</li>";
-    echo "</ol></div></div>";
+    $localSetupUrl = 'setup_local_database.php';
+    echo "<div style='max-width:700px;margin:40px auto;padding:30px;background:#fff;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.1);font-family:Arial,sans-serif;'>";
+    echo "<h2 style='color:#5D100B;margin-top:0;'>Database Connection Failed</h2>";
+    echo "<p style='color:#666;line-height:1.6;'>Error: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8') . "</p>";
+    echo "<div style='background:#fff8e1;padding:18px;border-left:4px solid #FFB300;border-radius:6px;margin:20px 0;'>";
+    echo "<h3 style='margin:0 0 10px;color:#795548;'>Local Setup Detected</h3>";
+    echo "<p style='margin:0 0 12px;'>Run the local database setup script to create everything automatically:</p>";
+    echo "<a href='$localSetupUrl' style='display:inline-block;background:#5D100B;color:#fff;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:700;'>Run Local Setup</a>";
+    echo "</div>";
+    echo "</div>";
     exit(1);
+}
+
+require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/cms.php';
+require_once __DIR__ . '/media.php';
+require_once __DIR__ . '/mailer.php';
+
+send_security_headers();
+
+// Auto-upgrade schema if needed (seamless Hostinger deploy)
+try {
+    $pdo->query('SELECT 1 FROM categories LIMIT 1');
+    $sv = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
+    if ($sv !== '2') {
+        throw new RuntimeException('Schema upgrade v2 required');
+    }
+} catch (Throwable) {
+    require_once __DIR__ . '/schema_upgrade.php';
+    run_enterprise_upgrade($pdo);
 }
 
 if (empty($_SESSION['csrf_token'])) {
@@ -137,12 +169,12 @@ function is_admin(PDO $pdo): bool
         return false;
     }
     $user = current_user($pdo);
-    return ($user['role'] ?? 'user') === 'admin';
+    return in_array(($user['role'] ?? 'user'), ['admin', 'staff'], true);
 }
 
 function is_admin_panel(): bool
 {
-    return strpos($_SERVER['REQUEST_URI'], '/admin/') !== false;
+    return strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), '/admin/') !== false;
 }
 
 function current_user_id(): ?int
@@ -174,7 +206,7 @@ function require_login(): void
     }
 
     $currentUrl = $_SERVER['REQUEST_URI'] ?? '/dashboard.php';
-    redirect('login.php?redirect=' . urlencode($currentUrl));
+    redirect(url('login.php') . '?redirect=' . urlencode($currentUrl));
 }
 
 function require_admin(PDO $pdo): void
@@ -356,26 +388,16 @@ function active_currency_code(): string
     return (string)($curr['code'] ?? 'PKR');
 }
 
-function upload_image(array $file): ?string
+function upload_image(array $file, array $options = []): ?string
 {
-    if ($file['error'] !== UPLOAD_ERR_OK) {
+    $res = upload_image_secure($file, $options);
+    if (!$res['success']) {
+        if (!empty($res['error'])) {
+            set_flash('error', $res['error']);
+        }
         return null;
     }
-
-    $extension = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $filename = bin2hex(random_bytes(16)) . '.' . $extension;
-    $uploadDir = __DIR__ . '/../uploads/';
-    
-    if (!is_dir($uploadDir)) {
-        mkdir($uploadDir, 0777, true);
-    }
-
-    $targetFile = $uploadDir . $filename;
-    if (move_uploaded_file($file['tmp_name'], $targetFile)) {
-        return 'uploads/' . $filename;
-    }
-
-    return null;
+    return $res['path'];
 }
 
 function url(string $path): string
@@ -384,34 +406,73 @@ function url(string $path): string
         return $path;
     }
 
-    $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-    $dir = dirname($scriptName);
-    
-    // Normalize path separators
-    $dir = str_replace('\\', '/', $dir);
-    
-    // If we are in the admin folder, we need to find the project root
-    if (str_contains($dir, '/admin')) {
-        $dir = substr($dir, 0, strpos($dir, '/admin'));
+    $basePath = '';
+    $docRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    $appRoot = realpath(__DIR__ . '/..');
+
+    if ($docRoot !== false && $appRoot !== false) {
+        $normDoc = rtrim(str_replace('\\', '/', $docRoot), '/');
+        $normApp = rtrim(str_replace('\\', '/', $appRoot), '/');
+        if ($normApp === $normDoc) {
+            $basePath = '';
+        } elseif (str_starts_with(strtolower($normApp), strtolower($normDoc . '/'))) {
+            $basePath = substr($normApp, strlen($normDoc));
+        } else {
+            $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
+            $dir = str_replace('\\', '/', dirname($scriptName));
+            if (str_contains($dir, '/admin')) {
+                $dir = substr($dir, 0, (int) strpos($dir, '/admin'));
+            }
+            $basePath = rtrim($dir, '/');
+        }
+    } else {
+        $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
+        $dir = str_replace('\\', '/', dirname($scriptName));
+        if (str_contains($dir, '/admin')) {
+            $dir = substr($dir, 0, (int) strpos($dir, '/admin'));
+        }
+        $basePath = rtrim($dir, '/');
     }
 
-    $basePath = rtrim($dir, '/');
-    
-    // Ensure the path starts with a single slash if it's not empty
+    $basePath = rtrim($basePath, '/');
     $path = ltrim($path, '/');
-    
+
     return $basePath . '/' . $path;
+}
+
+function site_base_url(): string
+{
+    $host = preg_replace('/[^a-zA-Z0-9.\-:]/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')) ?: 'resourcesenterprises.com';
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (!str_contains($host, 'localhost') && !str_contains($host, '127.0.0.1') && PHP_SAPI !== 'cli');
+    $scheme = $isHttps ? 'https' : 'http';
+    return $scheme . '://' . $host;
+}
+
+function absolute_url(string $path = ''): string
+{
+    if (str_contains($path, '://')) {
+        return $path;
+    }
+    return site_base_url() . '/' . ltrim(url($path), '/');
 }
 
 function validate_redirect_target(string $target): string
 {
-    if ($target === '' || str_contains($target, '://')) {
+    $target = str_replace(["\r", "\n", '\\'], '', trim($target));
+    if ($target === '' || str_contains($target, '://') || str_starts_with($target, '//')) {
         return 'dashboard.php';
     }
 
-    if (!str_starts_with($target, '/')) {
-        return $target;
+    $base = rtrim(url(''), '/');
+    if ($base !== '' && str_starts_with($target, $base . '/')) {
+        $target = substr($target, strlen($base) + 1);
     }
 
     return ltrim($target, '/');
+}
+
+if (!is_admin_panel()) {
+    handle_url_redirects($pdo);
 }

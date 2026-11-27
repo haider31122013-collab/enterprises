@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $user = current_user($pdo);
 if (!$user) {
@@ -13,7 +13,20 @@ if (!$user) {
 // Permanently delete any backup/secondary admin accounts so ONLY this active admin exists.
 $pdo->prepare("DELETE FROM users WHERE role = 'admin' AND id != :id")->execute([':id' => $user['id']]);
 
-$pageTitle = 'Admin Settings | ' . APP_NAME;
+// Handle Database SQL Backup Download (DEV-T8)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'download_backup') {
+    enforce_csrf();
+    $sqlDump = export_database_sql($pdo);
+    log_audit($pdo, 'download_backup', 'database', null, 'Downloaded full SQL database backup');
+    $fname = 'resources-enterprises-backup-' . date('Y-m-d-His') . '.sql';
+    header('Content-Type: application/sql; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $fname . '"');
+    header('Content-Length: ' . strlen($sqlDump));
+    echo $sqlDump;
+    exit;
+}
+
+$pageTitle = 'Admin Settings, Audit & Backups | ' . APP_NAME;
 
 $errors = [];
 $successMessage = '';
@@ -68,8 +81,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'Current password is required to set a new password.';
             }
 
-            if (strlen($newPassword) < 6) {
-                $errors[] = 'New password must be at least 6 characters long.';
+            if (strlen($newPassword) < 8 || !preg_match('/[A-Za-z]/', $newPassword) || !preg_match('/[0-9]/', $newPassword)) {
+                $errors[] = 'New password must be at least 8 characters long and contain both letters and numbers.';
             }
 
             if ($newPassword !== $confirmPassword) {
@@ -134,6 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Enforce single admin account: purge any other admin accounts
             $pdo->prepare("DELETE FROM users WHERE role = 'admin' AND id != :id")->execute([':id' => $user['id']]);
+            log_audit($pdo, 'update_owner_credentials', 'user', (int) $user['id'], 'Updated owner admin credentials/profile');
 
             redirect('settings.php');
         }
@@ -142,24 +156,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Reload current user data
 $user = current_user($pdo);
+$recentAuditLogs = [];
+try {
+    $recentAuditLogs = $pdo->query('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 25')->fetchAll();
+} catch (Throwable) {
+}
 
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item active">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
     <header class="admin-header">
@@ -390,21 +396,75 @@ include __DIR__ . '/../includes/header.php';
             Store Settings Shortcuts
           </h4>
           <div style="display: flex; flex-direction: column; gap: 8px;">
+            <a href="categories.php" class="shortcut-link">
+              <span>Categories &amp; 301 Redirects</span>
+              <span style="color: var(--muted);">&rarr;</span>
+            </a>
+            <a href="site-content.php" class="shortcut-link">
+              <span>Site Content &amp; Policies CMS</span>
+              <span style="color: var(--muted);">&rarr;</span>
+            </a>
             <a href="payment-methods.php" class="shortcut-link">
               <span>Payment Methods</span>
               <span style="color: var(--muted);">&rarr;</span>
             </a>
             <a href="currencies.php" class="shortcut-link">
-              <span>Currencies & Rates</span>
+              <span>Currencies &amp; Rates</span>
               <span style="color: var(--muted);">&rarr;</span>
             </a>
             <a href="users.php" class="shortcut-link">
-              <span>Manage User Accounts</span>
+              <span>Users &amp; Staff Accounts</span>
               <span style="color: var(--muted);">&rarr;</span>
             </a>
           </div>
         </div>
+
+        <!-- Database Backup Card (DEV-T8) -->
+        <div class="settings-info-card" style="margin-top: 20px;">
+          <h4 style="margin: 0 0 10px 0; font-size: 1.05rem; color: var(--brand);">Database Backup &amp; Export</h4>
+          <p style="font-size:0.84rem;color:var(--muted);line-height:1.5;margin:0 0 14px;">
+            Download a complete SQL snapshot of all products, categories, orders, settings, and customer data before making major updates.
+          </p>
+          <form method="post" action="settings.php">
+            <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+            <input type="hidden" name="action" value="download_backup">
+            <button type="submit" class="btn small-btn" style="width:100%;">Download Full SQL Backup</button>
+          </form>
+        </div>
       </div>
+    </div>
+
+    <!-- System Audit Trail (A11) -->
+    <div class="settings-card" style="margin-top:30px;">
+      <h3 style="margin:0 0 15px;color:var(--brand);">System Audit Trail (Last 25 Changes)</h3>
+      <?php if (empty($recentAuditLogs)): ?>
+        <p style="color:var(--muted);font-size:0.9rem;">No audit entries recorded yet.</p>
+      <?php else: ?>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:0.84rem;text-align:left;">
+            <thead>
+              <tr style="border-bottom:2px solid var(--line);color:var(--muted);text-transform:uppercase;font-size:0.75rem;">
+                <th style="padding:10px;">When</th>
+                <th style="padding:10px;">User</th>
+                <th style="padding:10px;">Action</th>
+                <th style="padding:10px;">Details</th>
+                <th style="padding:10px;">IP</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($recentAuditLogs as $al): ?>
+                <tr style="border-bottom:1px solid var(--line);">
+                  <td style="padding:9px 10px;white-space:nowrap;color:var(--muted);"><?= date('M d, H:i', strtotime($al['created_at'])) ?></td>
+                  <td style="padding:9px 10px;"><?= h($al['user_name']) ?></td>
+                  <td style="padding:9px 10px;"><code><?= h($al['action']) ?></code></td>
+                  <td style="padding:9px 10px;"><?= h($al['summary']) ?></td>
+                  <td style="padding:9px 10px;color:var(--muted);"><?= h($al['ip_address'] ?? '') ?></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      <?php endif; ?>
     </div>
   </main>
 </div>

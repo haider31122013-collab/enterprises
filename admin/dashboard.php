@@ -2,53 +2,49 @@
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_admin($pdo);
 
-// Enforce single admin policy: automatically remove any extra admin accounts
-$currentAdminId = current_user_id();
-if ($currentAdminId !== null) {
-    $pdo->prepare("DELETE FROM users WHERE role = 'admin' AND id != ?")->execute([$currentAdminId]);
+// Enforce single admin policy: automatically remove any extra admin accounts when Owner visits dashboard
+if (is_owner($pdo)) {
+    $currentAdminId = current_user_id();
+    if ($currentAdminId !== null) {
+        $pdo->prepare("DELETE FROM users WHERE role = 'admin' AND id != ?")->execute([$currentAdminId]);
+    }
 }
 
-$pageTitle = 'Admin Dashboard';
+$isOwner = is_owner($pdo);
+$pageTitle = $isOwner ? 'Admin Dashboard' : 'Staff Product Portal';
 
 // Fetch stats
-$productCount = $pdo->query("SELECT COUNT(*) FROM products")->fetchColumn();
-$userCount = $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
-$orderCount = $pdo->query("SELECT COUNT(*) FROM orders")->fetchColumn();
-$reviewCount = $pdo->query("SELECT COUNT(*) FROM reviews")->fetchColumn();
-$paymentMethodCount = $pdo->query("SELECT COUNT(*) FROM payment_methods WHERE active = 1")->fetchColumn();
+$productCount = (int) $pdo->query("SELECT COUNT(*) FROM products")->fetchColumn();
+$categoryCount = (int) $pdo->query("SELECT COUNT(*) FROM categories WHERE status = 'active' AND is_draft = 0")->fetchColumn();
+$userCount = (int) $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+$orderCount = (int) $pdo->query("SELECT COUNT(*) FROM orders")->fetchColumn();
+$quoteCount = (int) $pdo->query("SELECT COUNT(*) FROM corporate_quotes")->fetchColumn();
+$reviewCount = (int) $pdo->query("SELECT COUNT(*) FROM reviews")->fetchColumn();
+$paymentMethodCount = (int) $pdo->query("SELECT COUNT(*) FROM payment_methods WHERE active = 1")->fetchColumn();
 
 // Fetch recent orders with item count
-$recentOrders = $pdo->query("SELECT o.id, o.shipping_name, o.total_amount, o.status, o.payment_method, o.payment_status, o.created_at, COUNT(oi.id) as item_count 
+$recentOrders = $isOwner ? $pdo->query("SELECT o.id, o.shipping_name, o.total_amount, o.status, o.payment_method, o.payment_status, o.created_at, COUNT(oi.id) as item_count 
     FROM orders o 
     LEFT JOIN order_items oi ON oi.order_id = o.id 
     GROUP BY o.id 
-    ORDER BY o.id DESC LIMIT 5")->fetchAll();
+    ORDER BY o.id DESC LIMIT 5")->fetchAll() : [];
 
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item active">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
-    <header class="admin-header" style="display: flex; justify-content: space-between; align-items: center;">
-      <h1>Admin Dashboard</h1>
-      <a href="settings.php" class="btn small-btn" style="display: inline-flex; align-items: center; gap: 6px;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        Settings
-      </a>
+    <header class="admin-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+      <h1><?= $isOwner ? 'Admin Dashboard' : 'Staff Dashboard' ?></h1>
+      <?php if ($isOwner): ?>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="site-content.php" class="btn small-btn" style="background:rgba(0,0,0,0.06);color:var(--brand);">Site Content CMS</a>
+          <a href="settings.php" class="btn small-btn" style="display: inline-flex; align-items: center; gap: 6px;">
+            Settings &amp; Backups
+          </a>
+        </div>
+      <?php endif; ?>
     </header>
 
     <div class="admin-stats-grid">
@@ -57,32 +53,46 @@ include __DIR__ . '/../includes/header.php';
         <p class="stat-number"><?= $productCount ?></p>
         <a href="products.php" class="btn small-btn">Manage</a>
       </div>
-      <div class="stat-card">
-        <h3>Users</h3>
-        <p class="stat-number"><?= $userCount ?></p>
-        <a href="users.php" class="btn small-btn">Manage</a>
-      </div>
-      <div class="stat-card">
-        <h3>Orders</h3>
-        <p class="stat-number"><?= $orderCount ?></p>
-        <a href="orders.php" class="btn small-btn">View All</a>
-      </div>
-      <div class="stat-card">
-        <h3>Payment Methods</h3>
-        <p class="stat-number"><?= $paymentMethodCount ?></p>
-        <a href="payment-methods.php" class="btn small-btn">Configure</a>
-      </div>
-      <div class="stat-card">
-        <h3>Active Currency</h3>
-        <p class="stat-number" style="font-size: 2rem;"><?= h(active_currency_symbol()) ?> (<?= h(active_currency_code()) ?>)</p>
-        <a href="currencies.php" class="btn small-btn">Change</a>
-      </div>
-      <div class="stat-card">
-        <h3>Reviews</h3>
-        <p class="stat-number"><?= $reviewCount ?></p>
-        <a href="reviews.php" class="btn small-btn">Manage</a>
-      </div>
+      <?php if ($isOwner): ?>
+        <div class="stat-card">
+          <h3>Active Categories</h3>
+          <p class="stat-number"><?= $categoryCount ?></p>
+          <a href="categories.php" class="btn small-btn">Manage</a>
+        </div>
+        <div class="stat-card">
+          <h3>Orders</h3>
+          <p class="stat-number"><?= $orderCount ?></p>
+          <a href="orders.php" class="btn small-btn">View All</a>
+        </div>
+        <div class="stat-card">
+          <h3>Corporate Quotes</h3>
+          <p class="stat-number"><?= $quoteCount ?></p>
+          <a href="messages.php?tab=quotes" class="btn small-btn">View Quotes</a>
+        </div>
+        <div class="stat-card">
+          <h3>Users &amp; Staff</h3>
+          <p class="stat-number"><?= $userCount ?></p>
+          <a href="users.php" class="btn small-btn">Manage</a>
+        </div>
+        <div class="stat-card">
+          <h3>Payment Methods</h3>
+          <p class="stat-number"><?= $paymentMethodCount ?></p>
+          <a href="payment-methods.php" class="btn small-btn">Configure</a>
+        </div>
+        <div class="stat-card">
+          <h3>Active Currency</h3>
+          <p class="stat-number" style="font-size: 2rem;"><?= h(active_currency_symbol()) ?> (<?= h(active_currency_code()) ?>)</p>
+          <a href="currencies.php" class="btn small-btn">Change</a>
+        </div>
+        <div class="stat-card">
+          <h3>Reviews</h3>
+          <p class="stat-number"><?= $reviewCount ?></p>
+          <a href="reviews.php" class="btn small-btn">Manage</a>
+        </div>
+      <?php endif; ?>
     </div>
+
+    <?php if ($isOwner): ?>
 
     <div style="margin-top: 40px; background: var(--card); padding: 25px; border-radius: 12px; box-shadow: var(--shadow);">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
@@ -120,6 +130,7 @@ include __DIR__ . '/../includes/header.php';
         </table>
       <?php endif; ?>
     </div>
+    <?php endif; ?>
 
   </main>
 </div>

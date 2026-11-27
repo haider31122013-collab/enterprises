@@ -3,95 +3,118 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/bootstrap.php';
 
-$pageTitle = 'About Us | ' . APP_NAME;
-$pageDescription = 'Learn about Resources Enterprises - our story, vision, mission, and core values.';
+$siteName = site_setting('site_name', APP_NAME);
+$pageTitle = site_setting('about_seo_title', 'About ' . $siteName . ' | Wazirabad, Pakistan');
+$pageDescription = site_setting('about_seo_desc', 'Who we are, how we work with knife makers in Wazirabad, and how we support buyers.');
+$pageCanonical = url('about.php');
+
+$aboutH1 = confirmed_text_or_empty(site_setting('about_h1', 'About ' . $siteName)) ?: ('About ' . $siteName);
+$aboutOpening = confirmed_text_or_empty(site_setting('about_opening'));
+$aboutLegalNote = confirmed_text_or_empty(site_setting('about_legal_note'));
+$aboutHowWeWork = confirmed_text_or_empty(site_setting('about_how_we_work'));
+$aboutSpecs = confirmed_text_or_empty(site_setting('about_specifications'));
+$aboutComm = confirmed_text_or_empty(site_setting('about_communication'));
+$aboutMission = confirmed_text_or_empty(site_setting('about_mission'));
+
+$aboutImage = public_product_image(site_setting('about_image', ''));
+$aboutImageAlt = site_setting('about_image_alt', $siteName . ' workshop in Wazirabad, Pakistan');
 
 include __DIR__ . '/includes/header.php';
 ?>
-<section class="page-hero fade">
+
+<section class="page-hero">
   <div class="section-inner">
-    <p class="eyebrow">Our Story</p>
-    <h2>About Resources Enterprises</h2>
-    <p>Bridging tradition and innovation since day one.</p>
+    <p class="eyebrow">Wazirabad, Punjab, Pakistan</p>
+    <h1><?= h($aboutH1) ?></h1>
+    <?php if ($aboutOpening !== ''): ?>
+      <p><?= nl2br(h($aboutOpening)) ?></p>
+    <?php endif; ?>
   </div>
 </section>
 
 <section class="about-section">
   <div class="about-container">
-    <article class="about-vision fade">
-      <div class="about-section-header">
-        <span class="about-section-number">01</span>
-        <h2>Vision Statement</h2>
-      </div>
-      <div class="about-content">
-        <p>To become a globally recognized enterprise that transforms everyday living through innovative, high-quality products while representing Pakistan’s excellence on the international stage.</p>
-      </div>
-    </article>
 
-    <article class="about-mission fade">
-      <div class="about-section-header">
-        <span class="about-section-number">02</span>
-        <h2>Mission Statement</h2>
+    <?php if ($aboutImage !== null): ?>
+      <div class="split fade" style="margin-bottom: 56px; align-items: center;">
+        <div class="copy">
+          <span class="about-section-number">01 &bull; WHO WE ARE</span>
+          <h2 style="font-family:'Playfair Display',serif; font-size:2rem; color:var(--brand); margin:8px 0 14px;">Origin &amp; Sourcing</h2>
+          <?php if ($aboutOpening !== ''): ?>
+            <p style="color:var(--muted); margin-bottom:14px;"><?= nl2br(h($aboutOpening)) ?></p>
+          <?php endif; ?>
+          <?php if ($aboutLegalNote !== ''): ?>
+            <p style="color:var(--muted); font-size:0.92rem; padding:12px 16px; background:var(--bg-soft); border-radius:8px; border-left:3px solid var(--accent);">
+              <?= nl2br(h($aboutLegalNote)) ?>
+            </p>
+          <?php endif; ?>
+        </div>
+        <div class="media" style="border-radius:var(--radius); overflow:hidden; box-shadow:var(--shadow);">
+          <?= render_responsive_image($aboutImage, $aboutImageAlt, true) ?>
+        </div>
       </div>
-      <div class="about-content">
-        <p>At Resources Enterprises, we deliver diverse, high-quality products across multiple categories including kitchenware, lifestyle goods, engineering solutions, and more. We serve modern consumers and businesses by combining functionality, design, and affordability. Through innovation, strong digital presence, and design thinking, we aim to simplify lives, empower industries, and build long-term trust in every transaction.</p>
+    <?php elseif ($aboutLegalNote !== ''): ?>
+      <div class="about-story fade">
+        <div class="about-section-header">
+          <span class="about-section-number">01</span>
+          <h2>Who We Are</h2>
+        </div>
+        <div class="about-content">
+          <p><?= nl2br(h($aboutLegalNote)) ?></p>
+        </div>
       </div>
-    </article>
+    <?php endif; ?>
 
-    <article class="about-values fade">
-      <div class="about-section-header">
-        <span class="about-section-number">03</span>
-        <h2>Core Values</h2>
-      </div>
-      <div class="values-grid">
-        <div class="value-card">
+    <div class="about-mission-pillars fade" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:24px; margin-bottom:56px;">
+      <?php if ($aboutHowWeWork !== ''): ?>
+        <article class="value-card" style="background:var(--card); padding:28px; border-radius:var(--radius); border:1px solid var(--line); box-shadow:var(--shadow);">
           <div class="value-card-number">01</div>
-          <h3>Quality First</h3>
-          <p>We ensure every product meets high standards of durability, design, and performance.</p>
-        </div>
-        <div class="value-card">
+          <h3>How We Work</h3>
+          <p><?= nl2br(h($aboutHowWeWork)) ?></p>
+        </article>
+      <?php endif; ?>
+
+      <?php if ($aboutSpecs !== ''): ?>
+        <article class="value-card" style="background:var(--card); padding:28px; border-radius:var(--radius); border:1px solid var(--line); box-shadow:var(--shadow);">
           <div class="value-card-number">02</div>
-          <h3>Customer Commitment</h3>
-          <p>We prioritize customer satisfaction by delivering value, reliability, and excellent service.</p>
-        </div>
-        <div class="value-card">
+          <h3>Confirmed Specifications</h3>
+          <p><?= nl2br(h($aboutSpecs)) ?></p>
+        </article>
+      <?php endif; ?>
+
+      <?php if ($aboutComm !== ''): ?>
+        <article class="value-card" style="background:var(--card); padding:28px; border-radius:var(--radius); border:1px solid var(--line); box-shadow:var(--shadow);">
           <div class="value-card-number">03</div>
-          <h3>Innovation & Growth</h3>
-          <p>We continuously improve and adapt to stay ahead in a competitive market.</p>
+          <h3>Direct Communication</h3>
+          <p><?= nl2br(h($aboutComm)) ?></p>
+        </article>
+      <?php endif; ?>
+    </div>
+
+    <?php if ($aboutMission !== ''): ?>
+      <article class="about-mission fade" style="margin-bottom:56px;">
+        <div class="about-section-header">
+          <span class="about-section-number">OUR MISSION</span>
+          <h2>Clear information, honest pricing</h2>
         </div>
-        <div class="value-card">
-          <div class="value-card-number">04</div>
-          <h3>Integrity & Trust</h3>
-          <p>We operate with honesty and transparency in every interaction.</p>
+        <div class="about-content">
+          <p><?= nl2br(h($aboutMission)) ?></p>
         </div>
-        <div class="value-card">
-          <div class="value-card-number">05</div>
-          <h3>Versatility</h3>
-          <p>We embrace multiple industries and product categories to serve diverse needs.</p>
-        </div>
-        <div class="value-card">
-          <div class="value-card-number">06</div>
-          <h3>Generation-to-Generation Bonding</h3>
-          <p>We create products that connect traditions with modern living, strengthening relationships and values across generations.</p>
-        </div>
-        <div class="value-card">
-          <div class="value-card-number">07</div>
-          <h3>Excellence in Execution</h3>
-          <p>We focus on delivering results with precision and professionalism.</p>
-        </div>
-      </div>
-    </article>
+      </article>
+    <?php endif; ?>
 
     <div class="about-cta fade">
       <div class="about-cta-content">
-        <h2>Ready to Partner with Us?</h2>
-        <p>Whether you're looking for premium cutlery, unique salt artisans, or reliable export solutions, we're here to help. Let's start a conversation.</p>
+        <h2>Explore Kitchen Knives &amp; Bulk Supply</h2>
+        <p>Browse verified specifications by knife type or request a direct quote for hotel, restaurant, catering, or corporate gifting orders.</p>
         <div class="about-cta-buttons">
-          <a href="contact.php" class="btn btn-dark" style="padding: 20px 40px;">Get In Touch</a>
-          <a href="products.php" class="btn btn-outline-dark" style="padding: 20px 40px;">Explore Products</a>
+          <a href="<?= url('kitchen-knives') ?>" class="btn btn-dark" style="padding: 16px 32px;">Shop Kitchen Knives</a>
+          <a href="<?= url('corporate-orders.php') ?>" class="btn btn-outline-dark" style="padding: 16px 32px;">Corporate &amp; Bulk Orders</a>
+          <a href="<?= url('contact.php') ?>" class="btn btn-outline-dark" style="padding: 16px 32px;">Contact Us</a>
         </div>
       </div>
     </div>
+
   </div>
 </section>
 

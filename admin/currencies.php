@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $pageTitle = 'Manage Currencies | Admin';
 
@@ -82,37 +82,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     redirect('currencies.php');
 }
 
-// Handle Delete
-if (isset($_GET['delete'])) {
+// Handle Delete & Toggle via CSRF-protected POST
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array($_POST['action'], ['delete', 'toggle'], true)) {
     enforce_csrf();
-    $id = (int)$_GET['delete'];
-    
-    $check = $pdo->prepare('SELECT is_default, name FROM currencies WHERE id = ?');
-    $check->execute([$id]);
-    $curr = $check->fetch();
-    if ($curr && (int)$curr['is_default'] === 1) {
-        set_flash('error', "Cannot delete '{$curr['name']}' because it is currently the active website currency. Please switch to another currency first.");
-    } elseif ($curr) {
-        $pdo->prepare('DELETE FROM currencies WHERE id = ?')->execute([$id]);
-        set_flash('success', "Currency '{$curr['name']}' deleted successfully.");
-    }
-    redirect('currencies.php');
-}
+    $id = (int)($_POST['id'] ?? 0);
 
-// Handle Toggle Active
-if (isset($_GET['toggle'])) {
-    $id = (int)$_GET['toggle'];
-    $check = $pdo->prepare('SELECT is_default FROM currencies WHERE id = ?');
-    $check->execute([$id]);
-    $isDef = (int)$check->fetchColumn();
-
-    if ($isDef === 1) {
-        set_flash('error', 'Cannot disable the active website currency. Change the active currency first.');
-    } else {
-        $pdo->prepare('UPDATE currencies SET active = IF(active = 1, 0, 1), updated_at = NOW() WHERE id = ?')->execute([$id]);
-        set_flash('success', 'Currency status updated.');
+    if ($_POST['action'] === 'delete') {
+        $check = $pdo->prepare('SELECT is_default, name FROM currencies WHERE id = ?');
+        $check->execute([$id]);
+        $curr = $check->fetch();
+        if ($curr && (int)$curr['is_default'] === 1) {
+            set_flash('error', "Cannot delete '{$curr['name']}' because it is currently the active website currency. Please switch to another currency first.");
+        } elseif ($curr) {
+            $pdo->prepare('DELETE FROM currencies WHERE id = ?')->execute([$id]);
+            log_audit($pdo, 'delete_currency', 'currency', $id, "Deleted currency '{$curr['name']}'");
+            set_flash('success', "Currency '{$curr['name']}' deleted successfully.");
+        }
+        redirect('currencies.php');
     }
-    redirect('currencies.php');
+
+    if ($_POST['action'] === 'toggle') {
+        $check = $pdo->prepare('SELECT is_default FROM currencies WHERE id = ?');
+        $check->execute([$id]);
+        $isDef = (int)$check->fetchColumn();
+
+        if ($isDef === 1) {
+            set_flash('error', 'Cannot disable the active website currency. Change the active currency first.');
+        } else {
+            $pdo->prepare('UPDATE currencies SET active = IF(active = 1, 0, 1), updated_at = NOW() WHERE id = ?')->execute([$id]);
+            set_flash('success', 'Currency status updated.');
+        }
+        redirect('currencies.php');
+    }
 }
 
 // Handle Add / Edit Custom Currency
@@ -207,20 +208,7 @@ $sampleProdPrice = (float)($sampleProd['price'] ?? 100.00);
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item active">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
     <header class="admin-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
@@ -532,9 +520,10 @@ include __DIR__ . '/../includes/header.php';
                   </a>
 
                   <?php if (!$isDefault): ?>
-                    <form method="get" action="currencies.php" onsubmit="return confirm('Delete currency <?= h(addslashes($c['name'])) ?>?');" style="display: inline;">
+                    <form method="post" action="currencies.php" onsubmit="return confirm('Delete currency <?= h(addslashes($c['name'])) ?>?');" style="display: inline;">
                       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                      <input type="hidden" name="delete" value="<?= (int)$c['id'] ?>">
+                      <input type="hidden" name="action" value="delete">
+                      <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
                       <button type="submit" class="btn small-btn" style="background: #DC2626; color: #fff; padding: 6px 10px; font-size: 0.78rem;">
                         Delete
                       </button>

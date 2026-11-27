@@ -7,8 +7,14 @@ if (is_logged_in()) {
     redirect('dashboard.php');
 }
 
-$pageTitle = 'Signup | ' . APP_NAME;
-$pageDescription = 'Create your ecommerce account to place and track orders.';
+if (!site_setting_bool('show_customer_accounts', true)) {
+    require_once __DIR__ . '/404.php';
+    exit;
+}
+
+$forceNoindex = true;
+$pageTitle = 'Create Account | ' . site_setting('site_name', APP_NAME);
+$pageDescription = 'Create your account to place and track kitchen knife orders.';
 
 $fullName = '';
 $email = '';
@@ -22,6 +28,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = (string) ($_POST['password'] ?? '');
     $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
 
+    $rateKey = 'signup:' . client_ip();
+    $lockedSeconds = check_rate_limit($pdo, $rateKey, 5, 900);
+    if ($lockedSeconds !== null) {
+        $mins = max(1, (int) ceil($lockedSeconds / 60));
+        $errors[] = "Too many signup attempts. Please try again in {$mins} minute(s).";
+    } elseif (!verify_form_antispam(2)) {
+        $errors[] = 'Spam check triggered. Please wait a moment and try again.';
+    }
+
     if ($fullName === '') {
         $errors[] = 'Full name is required.';
     }
@@ -30,8 +45,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Enter a valid email address.';
     }
 
-    if (strlen($password) < 6) {
-        $errors[] = 'Password must be at least 6 characters.';
+    if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        $errors[] = 'Password must be at least 8 characters and include both letters and numbers.';
     }
 
     if ($password !== $confirmPassword) {
@@ -39,21 +54,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($errors === []) {
+        record_rate_limit_hit($pdo, $rateKey, 5, 900, 900);
+        $requireVerify = site_setting_bool('require_email_verification', false);
+        $verifyToken = $requireVerify ? bin2hex(random_bytes(24)) : null;
+
         try {
             $stmt = $pdo->prepare(
-                'INSERT INTO users (full_name, email, password_hash, created_at)
-                 VALUES (:full_name, :email, :password_hash, :created_at)'
+                'INSERT INTO users (full_name, email, password_hash, role, email_verified, verification_token, created_at)
+                 VALUES (:full_name, :email, :password_hash, "user", :verified, :token, :created_at)'
             );
             $stmt->execute([
                 ':full_name' => $fullName,
                 ':email' => $email,
                 ':password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                ':verified' => $requireVerify ? 0 : 1,
+                ':token' => $verifyToken,
                 ':created_at' => date('Y-m-d H:i:s'),
             ]);
 
-            $_SESSION['user_id'] = (int) $pdo->lastInsertId();
+            $newUserId = (int) $pdo->lastInsertId();
+
+            if ($requireVerify && $verifyToken !== null) {
+                $verifyLink = absolute_url('verify-email.php?token=' . urlencode($verifyToken));
+                $siteName = site_setting('site_name', APP_NAME);
+                $body = '<p>Hi ' . h($fullName) . ',</p>'
+                    . '<p>Thank you for registering at ' . h($siteName) . '. Please confirm your email address by clicking the link below:</p>'
+                    . '<p><a href="' . h($verifyLink) . '" style="display:inline-block;padding:12px 22px;background:#2d1a22;color:#fff;text-decoration:none;border-radius:6px;">Verify Email Address</a></p>'
+                    . '<p>Or copy this link: ' . h($verifyLink) . '</p>';
+                $mailErr = null;
+                send_site_email($pdo, $email, 'Verify your email — ' . $siteName, $body, null, $mailErr);
+                set_flash('success', 'Account created! Please check your email inbox and click the verification link before signing in.');
+                redirect(url('login.php'));
+            }
+
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = $newUserId;
             set_flash('success', 'Welcome! Your account has been created.');
-            redirect('dashboard.php');
+            redirect(url('dashboard.php'));
         } catch (Throwable $exception) {
             $errors[] = 'This email is already registered.';
         }
@@ -74,8 +111,9 @@ include __DIR__ . '/includes/header.php';
       </div>
     <?php endif; ?>
 
-    <form method="post" action="signup.php">
+    <form method="post" action="<?= h(url('signup.php')) ?>">
       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+      <?= render_antispam_fields() ?>
 
       <label class="input-label" for="full_name">Full Name</label>
       <input class="input" id="full_name" name="full_name" value="<?= h($fullName) ?>" placeholder="Enter your full name" required>

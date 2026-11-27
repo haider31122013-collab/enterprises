@@ -3,9 +3,56 @@ declare(strict_types=1);
 // Resources Enterprises - User Management & Deletion Engine v1.1
 
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $currentAdmin = current_user($pdo);
+
+// Handle Create Staff Account (A12: edit products only)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create_staff') {
+    enforce_csrf();
+    $sName = trim((string) ($_POST['staff_name'] ?? ''));
+    $sEmail = strtolower(trim((string) ($_POST['staff_email'] ?? '')));
+    $sPass = (string) ($_POST['staff_password'] ?? '');
+
+    if ($sName === '' || !filter_var($sEmail, FILTER_VALIDATE_EMAIL)) {
+        set_flash('error', 'Valid staff name and email are required.');
+        redirect('users.php');
+    }
+    if (strlen($sPass) < 8 || !preg_match('/[A-Za-z]/', $sPass) || !preg_match('/[0-9]/', $sPass)) {
+        set_flash('error', 'Staff password must be at least 8 characters and include both letters and numbers.');
+        redirect('users.php');
+    }
+
+    $dup = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+    $dup->execute([$sEmail]);
+    if ($dup->fetch()) {
+        set_flash('error', 'An account with this email already exists.');
+        redirect('users.php');
+    }
+
+    $pdo->prepare("INSERT INTO users (full_name, email, password_hash, role, email_verified, created_at) VALUES (?, ?, ?, 'staff', 1, NOW())")
+        ->execute([$sName, $sEmail, password_hash($sPass, PASSWORD_DEFAULT)]);
+    $sid = (int) $pdo->lastInsertId();
+    log_audit($pdo, 'create_staff', 'user', $sid, "Created staff account '{$sName}' ({$sEmail})");
+    set_flash('success', "Staff account '{$sName}' created (Product Editor access only).");
+    redirect('users.php');
+}
+
+// Handle Toggle Role between Customer ('user') and Staff ('staff')
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'toggle_staff_role') {
+    enforce_csrf();
+    $uid = (int) ($_POST['user_id'] ?? 0);
+    $st = $pdo->prepare('SELECT id, full_name, role FROM users WHERE id = ? LIMIT 1');
+    $st->execute([$uid]);
+    $target = $st->fetch();
+    if ($target && $target['role'] !== 'admin') {
+        $newRole = $target['role'] === 'staff' ? 'user' : 'staff';
+        $pdo->prepare('UPDATE users SET role = ?, updated_at = NOW() WHERE id = ?')->execute([$newRole, $uid]);
+        log_audit($pdo, 'change_user_role', 'user', $uid, "Changed '{$target['full_name']}' role to {$newRole}");
+        set_flash('success', "Updated '{$target['full_name']}' role to " . strtoupper($newRole) . ".");
+    }
+    redirect('users.php');
+}
 
 // Handle Delete User Action
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_user') {
@@ -89,36 +136,52 @@ $users = $stmt->fetchAll();
 // Counts for quick stats
 $totalUsers = (int)$pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
 $totalCustomers = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user'")->fetchColumn();
+$totalStaff = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'staff'")->fetchColumn();
 $totalAdmins = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn();
 
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item active">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
 
   <main class="admin-main">
     <header class="admin-header">
       <div>
-        <h1>Manage Users</h1>
+        <h1>Users &amp; Staff Permissions</h1>
         <p style="color: var(--muted); margin-top: 5px; font-size: 0.95rem;">
-          View customer accounts, roles, orders placed, and delete inactive or spam accounts.
+          Owner has full access. Staff accounts can only edit products. Customer accounts can be reviewed or deleted safely.
         </p>
       </div>
-      <a href="settings.php" class="btn small-btn" style="white-space: nowrap;">Admin Settings &rarr;</a>
+      <div style="display:flex;gap:10px;">
+        <button type="button" onclick="document.getElementById('staffModal').style.display='block'" class="btn small-btn">+ Add Staff Account</button>
+        <a href="settings.php" class="btn small-btn" style="background:rgba(0,0,0,0.06);color:var(--brand);white-space: nowrap;">Owner Settings &rarr;</a>
+      </div>
     </header>
+
+    <!-- Add Staff Modal -->
+    <div id="staffModal" style="display:none;background:var(--card);padding:24px;border-radius:12px;box-shadow:var(--shadow);margin-bottom:25px;border:1px solid var(--line);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 style="margin:0;color:var(--brand);">Create Staff Account (Products Edit Access Only)</h3>
+        <button type="button" onclick="document.getElementById('staffModal').style.display='none'" style="background:none;border:none;font-size:1.5rem;cursor:pointer;">&times;</button>
+      </div>
+      <form method="post" action="users.php" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end;">
+        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+        <input type="hidden" name="action" value="create_staff">
+        <div>
+          <label style="font-size:0.8rem;font-weight:700;display:block;margin-bottom:4px;">Staff Name</label>
+          <input type="text" name="staff_name" class="filter-input" required placeholder="e.g. Product Manager">
+        </div>
+        <div>
+          <label style="font-size:0.8rem;font-weight:700;display:block;margin-bottom:4px;">Staff Email</label>
+          <input type="email" name="staff_email" class="filter-input" required placeholder="staff@resourcesenterprises.com">
+        </div>
+        <div>
+          <label style="font-size:0.8rem;font-weight:700;display:block;margin-bottom:4px;">Password (8+ chars, letters &amp; numbers)</label>
+          <input type="password" name="staff_password" class="filter-input" required minlength="8" placeholder="Min 8 chars">
+        </div>
+        <button type="submit" class="btn small-btn">Create Staff</button>
+      </form>
+    </div>
 
     <!-- Stats Cards -->
     <div class="user-stats-grid">
@@ -127,11 +190,15 @@ include __DIR__ . '/../includes/header.php';
         <span class="user-stat-num"><?= $totalUsers ?></span>
       </div>
       <div class="user-stat-card">
-        <span class="user-stat-label">Customer Users</span>
+        <span class="user-stat-label">Customers</span>
         <span class="user-stat-num" style="color: #0284c7;"><?= $totalCustomers ?></span>
       </div>
       <div class="user-stat-card">
-        <span class="user-stat-label">Administrators</span>
+        <span class="user-stat-label">Staff (Products Only)</span>
+        <span class="user-stat-num" style="color: #7c3aed;"><?= $totalStaff ?></span>
+      </div>
+      <div class="user-stat-card">
+        <span class="user-stat-label">Owner Admin</span>
         <span class="user-stat-num" style="color: var(--brand);"><?= $totalAdmins ?></span>
       </div>
     </div>
@@ -148,7 +215,8 @@ include __DIR__ . '/../includes/header.php';
           <select name="role" class="filter-input" onchange="this.form.submit()">
             <option value="all" <?= $roleFilter === 'all' ? 'selected' : '' ?>>All Roles</option>
             <option value="user" <?= $roleFilter === 'user' ? 'selected' : '' ?>>Customers Only</option>
-            <option value="admin" <?= $roleFilter === 'admin' ? 'selected' : '' ?>>Admins Only</option>
+            <option value="staff" <?= $roleFilter === 'staff' ? 'selected' : '' ?>>Staff Only</option>
+            <option value="admin" <?= $roleFilter === 'admin' ? 'selected' : '' ?>>Owner Admin</option>
           </select>
         </div>
         <button type="submit" class="btn small-btn">Filter</button>
@@ -209,7 +277,8 @@ include __DIR__ . '/../includes/header.php';
                   <?php endif; ?>
                 </td>
                 <td>
-                  <span class="role-badge <?= $isAdminRole ? 'role-admin' : 'role-user' ?>">
+                  <span class="role-badge <?= $isAdminRole ? 'role-admin' : ($u['role'] === 'staff' ? 'role-staff' : 'role-user') ?>"
+                        style="<?= $u['role'] === 'staff' ? 'background:#ede9fe;color:#6d28d9;' : '' ?>">
                     <?= strtoupper(h($u['role'])) ?>
                   </span>
                 </td>
@@ -228,9 +297,19 @@ include __DIR__ . '/../includes/header.php';
                 <td style="text-align: right; white-space: nowrap;">
                   <?php if ($isCurrentLoggedIn): ?>
                     <span class="self-admin-badge" title="This is your active logged-in admin account">
-                      Active Account
+                      Active Owner
                     </span>
                   <?php else: ?>
+                    <?php if ($u['role'] !== 'admin'): ?>
+                      <form method="post" action="users.php" style="display: inline-block; margin-right: 6px;">
+                        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                        <input type="hidden" name="action" value="toggle_staff_role">
+                        <input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>">
+                        <button type="submit" class="order-count-badge" style="border:none;cursor:pointer;padding:6px 10px;">
+                          <?= $u['role'] === 'staff' ? 'Demote to User' : 'Make Staff' ?>
+                        </button>
+                      </form>
+                    <?php endif; ?>
                     <form method="post" action="users.php" style="display: inline-block;"
                           onsubmit="return confirm('⚠️ Are you sure you want to permanently delete user \'<?= addslashes(h($u['full_name'])) ?>\' (<?= addslashes(h($u['email'])) ?>)?\n\nThis will remove their account permanently.');">
                       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">

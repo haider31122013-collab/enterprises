@@ -1,13 +1,17 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
-require_admin($pdo);
+require_owner($pdo);
 
 $pageTitle = 'Manage Collections';
 
-if (isset($_GET['delete']) && is_numeric($_GET['delete'])) {
-    $id = (int)$_GET['delete'];
-    $pdo->prepare("DELETE FROM collections WHERE id = ?")->execute([$id]);
-    set_flash('success', 'Collection deleted.');
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    enforce_csrf();
+    $id = (int) ($_POST['id'] ?? 0);
+    if ($id > 0) {
+        $pdo->prepare('DELETE FROM collections WHERE id = ?')->execute([$id]);
+        log_audit($pdo, 'delete_collection', 'collection', $id, "Deleted collection #{$id}");
+        set_flash('success', 'Collection deleted.');
+    }
     redirect('collections.php');
 }
 
@@ -19,7 +23,7 @@ if (isset($_GET['edit']) && is_numeric($_GET['edit'])) {
     $edit = $stmt->fetch();
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array($_POST['action'], ['add', 'update'], true)) {
     enforce_csrf();
     $name        = trim((string)($_POST['name'] ?? ''));
     $slugRaw     = trim((string)($_POST['slug'] ?? ''));
@@ -34,11 +38,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $image_url = '';
     if (isset($_POST['image_source'])) {
         if ($_POST['image_source'] === 'url') {
-            $image_url = trim((string)($_POST['image_url'] ?? ''));
+            $urlIn = trim((string)($_POST['image_url'] ?? ''));
+            if (stripos($urlIn, 'images.unsplash.com') !== false) {
+                set_flash('error', 'Unsplash stock URLs are not allowed. Please upload a real photo.');
+                redirect('collections.php');
+            }
+            $image_url = $urlIn;
         } elseif ($_POST['image_source'] === 'upload') {
-            if (isset($_FILES['image_file']) && $_FILES['image_file']['error'] === UPLOAD_ERR_OK) {
-                $u = upload_image($_FILES['image_file']);
-                if ($u) $image_url = $u;
+            if (isset($_FILES['image_file']) && $_FILES['image_file']['error'] !== UPLOAD_ERR_NO_FILE) {
+                $u = upload_image_secure($_FILES['image_file'], ['max_bytes' => 5 * 1024 * 1024, 'max_width' => 1200, 'thumb_width' => null, 'slug' => 'col-' . $name, 'subdir' => 'collections']);
+                if (!$u['success']) {
+                    set_flash('error', (string) $u['error']);
+                    redirect('collections.php');
+                }
+                $image_url = (string) $u['path'];
             }
         }
     }
@@ -68,20 +81,7 @@ $collections = $pdo->query("SELECT * FROM collections ORDER BY id DESC")->fetchA
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="admin-layout">
-  <aside class="admin-sidebar">
-    <nav class="admin-nav">
-      <a href="dashboard.php" class="admin-nav-item">Dashboard</a>
-      <a href="orders.php" class="admin-nav-item">Manage Orders</a>
-      <a href="products.php" class="admin-nav-item">Manage Products</a>
-      <a href="payment-methods.php" class="admin-nav-item">Payment Methods</a>
-      <a href="currencies.php" class="admin-nav-item">Currencies</a>
-      <a href="users.php" class="admin-nav-item">Manage Users</a>
-      <a href="reviews.php" class="admin-nav-item">Manage Reviews</a>
-      <a href="collections.php" class="admin-nav-item active">Collections</a>
-      <a href="messages.php" class="admin-nav-item">Messages</a>
-      <a href="settings.php" class="admin-nav-item">Settings</a>
-    </nav>
-  </aside>
+  <?php include __DIR__ . '/_sidebar.php'; ?>
   <main class="admin-main">
     <header class="admin-header" style="display:flex;justify-content:space-between;align-items:center;">
       <h1>Manage Collections</h1>
@@ -183,7 +183,12 @@ include __DIR__ . '/../includes/header.php';
               <td style="padding:15px 20px;">
                 <div style="display:flex;gap:8px;">
                   <a href="?edit=<?= (int)$c['id'] ?>" class="icon-btn edit-btn" title="Edit" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:#fef9c3;color:#a16207;">✎</a>
-                  <a href="?delete=<?= (int)$c['id'] ?>" class="icon-btn delete-btn" title="Delete" onclick="return confirm('Delete collection?')" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:#fee2e2;color:#b91c1c;">🗑</a>
+                  <form method="post" action="collections.php" style="display:inline;" onsubmit="return confirm('Delete collection?')">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                    <input type="hidden" name="action" value="delete">
+                    <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
+                    <button type="submit" class="icon-btn delete-btn" title="Delete" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:#fee2e2;color:#b91c1c;border:none;cursor:pointer;">🗑</button>
+                  </form>
                 </div>
               </td>
             </tr>

@@ -7,7 +7,8 @@ require_login();
 
 $user = current_user($pdo);
 
-$pageTitle = 'Profile | ' . APP_NAME;
+$forceNoindex = true;
+$pageTitle = 'Profile | ' . site_setting('site_name', APP_NAME);
 $pageDescription = 'Update your profile and account password.';
 
 $fullName = (string) ($user['full_name'] ?? '');
@@ -69,8 +70,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'To change password, fill current password and new password fields.';
         } elseif (!password_verify($currentPassword, (string) $user['password_hash'])) {
             $errors[] = 'Current password is incorrect.';
-        } elseif (strlen($newPassword) < 6) {
-            $errors[] = 'New password must be at least 6 characters.';
+        } elseif (strlen($newPassword) < 8 || !preg_match('/[A-Za-z]/', $newPassword) || !preg_match('/[0-9]/', $newPassword)) {
+            $errors[] = 'New password must be at least 8 characters with letters and numbers.';
         } elseif ($newPassword !== $confirmPassword) {
             $errors[] = 'New password confirmation does not match.';
         } else {

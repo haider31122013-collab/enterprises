@@ -79,13 +79,14 @@ include __DIR__ . '/includes/header.php';
 ?>
 <section id="hero" class="section hero">
   <div class="section-inner fade">
+    <p class="eyebrow" style="margin-bottom:14px;">Wazirabad, Punjab, Pakistan</p>
     <h1><?= h(site_setting('home_hero_h1', 'Kitchen knives from Wazirabad, Pakistan')) ?></h1>
-    <p style="max-width:720px;margin:16px auto 28px;"><?= h(site_setting('home_hero_intro')) ?></p>
+    <p class="hero-intro"><?= h(site_setting('home_hero_intro')) ?></p>
     <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap;">
       <a href="<?= h(url(site_setting('home_hero_cta1_url', 'kitchen-knives'))) ?>" class="cta-btn" style="min-height:44px;display:inline-flex;align-items:center;">
         <?= h(site_setting('home_hero_cta1_text', 'Shop kitchen knives')) ?>
       </a>
-      <a href="<?= h(url(site_setting('home_hero_cta2_url', 'corporate-orders.php'))) ?>" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;border-color:#fff;color:#fff;">
+      <a href="<?= h(url(site_setting('home_hero_cta2_url', 'corporate-orders.php'))) ?>" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;">
         <?= h(site_setting('home_hero_cta2_text', 'Request a bulk quote')) ?>
       </a>
     </div>

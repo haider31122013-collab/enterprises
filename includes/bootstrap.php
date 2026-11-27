@@ -473,6 +473,15 @@ function validate_redirect_target(string $target): string
     return ltrim($target, '/');
 }
 
+if (!defined('SITE_MAINTENANCE_LOCK')) {
+    define('SITE_MAINTENANCE_LOCK', true);
+}
+
+if (SITE_MAINTENANCE_LOCK && PHP_SAPI !== 'cli') {
+    require __DIR__ . '/../maintenance.php';
+    exit;
+}
+
 if (!is_admin_panel()) {
     handle_url_redirects($pdo);
 }

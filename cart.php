@@ -109,14 +109,21 @@ include __DIR__ . '/includes/header.php';
         <div style="font-size: 4rem; margin-bottom: 20px; opacity: 0.2;">🛒</div>
         <h3 style="margin-bottom: 10px; font-family: 'Playfair Display', serif; font-size: 2rem;">Cart Is Empty</h3>
         <p class="muted" style="margin-bottom: 30px;">Add products to continue with checkout.</p>
-        <a href="products.php" class="btn">Browse Products</a>
+        <a href="<?= h(url('kitchen-knives')) ?>" class="btn">Shop Kitchen Knives</a>
       </article>
     <?php else: ?>
       <div class="cart-list">
         <?php foreach ($items as $item): ?>
           <article class="cart-item fade">
             <figure class="cart-item-media">
-              <img src="<?= h($item['image_url']) ?>" alt="<?= h($item['name']) ?>">
+              <?php $cartImg = public_product_image($item['image_url'] ?? ''); ?>
+              <?php if ($cartImg !== null): ?>
+                <img src="<?= h(url($cartImg)) ?>" alt="<?= h($item['name']) ?>">
+              <?php else: ?>
+                <div style="width:100%;height:100%;min-height:100px;background:#e5e7eb;color:#4b5563;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:700;text-align:center;padding:8px;">
+                  Photo coming soon
+                </div>
+              <?php endif; ?>
             </figure>
 
             <div class="cart-item-info">
@@ -164,7 +171,7 @@ include __DIR__ . '/includes/header.php';
       </div>
       <div style="display: flex; justify-content: space-between; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid var(--line);">
         <span class="helper-text">Shipping</span>
-        <span style="font-weight: 700; color: #38a169;">FREE</span>
+        <span style="font-weight: 700; color: var(--brand);">Confirmed on dispatch</span>
       </div>
       <div style="display: flex; justify-content: space-between; margin-top: 25px;">
         <span style="font-size: 1.2rem; font-weight: 800; color: var(--brand);">Subtotal</span>
@@ -173,12 +180,12 @@ include __DIR__ . '/includes/header.php';
     </div>
 
     <div style="display: flex; flex-direction: column; gap: 15px;">
-      <a href="checkout.php" class="btn" style="width: 100%; padding: 20px;">Proceed to Checkout</a>
-      <a href="products.php" class="btn btn-outline" style="width: 100%; padding: 20px;">Continue Shopping</a>
+      <a href="<?= h(url('checkout.php')) ?>" class="btn" style="width: 100%; padding: 20px;">Proceed to Checkout</a>
+      <a href="<?= h(url('kitchen-knives')) ?>" class="btn btn-outline" style="width: 100%; padding: 20px;">Continue Shopping</a>
     </div>
 
     <?php if ($items !== []): ?>
-      <form method="post" action="cart.php" style="margin-top: 30px; text-align: center;">
+      <form method="post" action="<?= h(url('cart.php')) ?>" style="margin-top: 30px; text-align: center;">
         <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
         <input type="hidden" name="action" value="clear">
         <button type="submit" style="background: none; border: none; color: #c53030; font-weight: 700; cursor: pointer; text-decoration: underline; font-size: 0.85rem; opacity: 0.7;">Clear Shopping Cart</button>

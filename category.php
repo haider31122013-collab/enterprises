@@ -137,10 +137,10 @@ include __DIR__ . '/includes/header.php';
     <?php if ($products === []): ?>
       <article class="empty-state fade" style="max-width:650px;margin:0 auto;text-align:center;">
         <h3 style="font-family: 'Playfair Display', serif; font-size: 1.8rem; color: var(--brand); margin-bottom: 12px;">
-          Products coming soon
+          Catalogue Updating
         </h3>
         <p class="muted" style="margin-bottom: 22px;">
-          <?= h(site_setting('home_empty_featured_text', 'Our first products are coming soon. Ask us about any item on WhatsApp.')) ?>
+          <?= h(site_setting('home_empty_featured_text', 'Our kitchen knife catalogue is currently being updated. Message us on WhatsApp or request a bulk quote for immediate pricing and availability.')) ?>
         </p>
         <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
           <a href="<?= url('corporate-orders.php') ?>" class="btn">Request a bulk quote</a>

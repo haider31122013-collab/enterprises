@@ -22,7 +22,14 @@ $notifyTo = trim(site_setting('notification_email', site_setting('footer_email',
 $waRaw = preg_replace('/[^0-9]/', '', site_setting('footer_whatsapp', '+923164169611'));
 $waChatUrl = 'https://wa.me/' . $waRaw . '?text=' . rawurlencode('Hello Resources Enterprises, I have a question regarding your kitchen knives.');
 
-$productRows = $pdo->query('SELECT name FROM products WHERE active = 1 AND is_draft = 0 ORDER BY name ASC')->fetchAll();
+$productRows = $pdo->query("
+    SELECT DISTINCT p.name
+    FROM products p
+    INNER JOIN product_categories pc ON pc.product_id = p.id
+    INNER JOIN categories c ON c.id = pc.category_id AND c.status = 'active' AND c.is_draft = 0
+    WHERE p.active = 1 AND p.is_draft = 0
+    ORDER BY p.name ASC
+")->fetchAll();
 $productNames = array_map(static fn (array $r): string => (string) $r['name'], $productRows);
 
 $errors = [];

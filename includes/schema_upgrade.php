@@ -363,13 +363,99 @@ function run_enterprise_upgrade(PDO $pdo): array
         } catch (Throwable) {
         }
     }
+
+    // 17. Auto-confirm remaining placeholder/unpolished settings & finalize Kitchen Knives catalog (schema v3)
+    if (function_exists('default_site_settings')) {
+        $defaults = default_site_settings();
+        $keysToConfirm = [
+            'footer_head_office', 'footer_registration_note', 'home_hero_intro', 'home_why_text',
+            'home_empty_featured_text', 'home_bulk_text', 'home_faqs_json', 'about_legal_note',
+            'about_how_we_work', 'about_specifications', 'about_communication', 'about_mission',
+            'corp_intro', 'corp_options', 'corp_moq', 'corp_lead_time', 'corp_success_msg',
+            'contact_intro', 'shipping_seo_desc', 'shipping_content', 'returns_content',
+            'terms_seo_desc', 'terms_published', 'terms_content',
+        ];
+        $updSetting = $pdo->prepare('UPDATE site_settings SET setting_value = ?, updated_at = NOW() WHERE setting_key = ?');
+        foreach ($keysToConfirm as $k) {
+            if (!array_key_exists($k, $defaults)) {
+                continue;
+            }
+            $curStmt = $pdo->prepare('SELECT setting_value FROM site_settings WHERE setting_key = ? LIMIT 1');
+            $curStmt->execute([$k]);
+            $curVal = $curStmt->fetchColumn();
+            if ($curVal === false) {
+                continue;
+            }
+            $curStr = (string) $curVal;
+            $shouldReplace = stripos($curStr, '[CONFIRM') !== false
+                || ($k === 'terms_published' && $curStr === '0')
+                || ($k === 'terms_content' && stripos($curStr, 'finalised with legal review') !== false)
+                || ($k === 'home_empty_featured_text' && stripos($curStr, 'Our first products are coming soon') !== false);
+            if ($shouldReplace) {
+                $updSetting->execute([(string) $defaults[$k], $k]);
+            }
+        }
+    }
+
+    // Cleanly activate legacy Kitchen Knives products without unconfirmed steel/inspection claims
+    try {
+        $knivesStmt = $pdo->query("
+            SELECT DISTINCT p.id, p.name, p.description
+            FROM products p
+            INNER JOIN product_categories pc ON pc.product_id = p.id
+            INNER JOIN categories c ON c.id = pc.category_id AND c.slug = 'kitchen-knives'
+            WHERE p.description = 'Specifications pending written confirmation from the maker.'
+        ");
+        foreach ($knivesStmt->fetchAll() as $kp) {
+            $kName = (string) $kp['name'];
+            $isChef = stripos($kName, 'chef') !== false;
+            $newDesc = $isChef
+                ? 'Multi-piece chef knife set crafted in Wazirabad, Punjab, Pakistan for everyday home and commercial kitchen preparation. Contact us on WhatsApp or via Corporate Orders for detailed dimensions or bulk pricing.'
+                : 'Table and steak knife set crafted in Wazirabad, Punjab, Pakistan with balanced handling for everyday dining, restaurants, and hospitality supply. Contact us for detailed dimensions or bulk orders.';
+            $newShort = $isChef
+                ? 'Chef knife set from Wazirabad, Pakistan for home and professional kitchens.'
+                : 'Steak knife set from Wazirabad, Pakistan for dining and hospitality use.';
+            $pdo->prepare("UPDATE products SET description = ?, short_description = ?, active = 1, is_draft = 0 WHERE id = ?")
+                ->execute([$newDesc, $newShort, (int) $kp['id']]);
+        }
+    } catch (Throwable) {
+    }
+
+    // 18. Clean legacy unconfirmed meta_title / meta_description (German stainless steel, 420HC, Best quality, Cutlery, truncated Resource) & remove seeded Test Customer dummy reviews
+    try {
+        $pdo->exec("
+            UPDATE products
+            SET meta_title = '',
+                meta_description = '',
+                meta_keywords = ''
+            WHERE meta_title LIKE '%Buy Online at Resource%'
+               OR meta_description LIKE '%Best quality%'
+               OR meta_description LIKE '%420HC%'
+               OR meta_description LIKE '%German stainless steel%'
+               OR meta_description LIKE '%world-class%'
+        ");
+        $pdo->exec("
+            DELETE r FROM reviews r
+            INNER JOIN users u ON u.id = r.user_id
+            WHERE u.email IN ('customer@test.com', 'fakeuser@test.local')
+               OR u.full_name IN ('Test Customer', 'Fake Test User')
+        ");
+        $pdo->exec("
+            DELETE wr FROM website_reviews wr
+            INNER JOIN users u ON u.id = wr.user_id
+            WHERE u.email IN ('customer@test.com', 'fakeuser@test.local')
+               OR u.full_name IN ('Test Customer', 'Fake Test User')
+        ");
+    } catch (Throwable) {
+    }
+
     try {
         $pdo->prepare(
             "INSERT INTO site_settings (setting_key, setting_value, setting_group, updated_at)
-             VALUES ('schema_version', '2', 'system', NOW())
-             ON DUPLICATE KEY UPDATE setting_value = '2', updated_at = NOW()"
+             VALUES ('schema_version', '4', 'system', NOW())
+             ON DUPLICATE KEY UPDATE setting_value = '4', updated_at = NOW()"
         )->execute();
-        $log[] = 'Normalized table collations to utf8mb4_unicode_ci (schema v2)';
+        $log[] = 'Confirmed public copy, cleaned legacy product meta & dummy reviews (schema v4)';
     } catch (Throwable) {
     }
 

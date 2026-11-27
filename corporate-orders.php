@@ -19,7 +19,14 @@ $recipientEmail = trim(site_setting('corp_recipient_email', site_setting('notifi
 $waRaw = preg_replace('/[^0-9]/', '', site_setting('footer_whatsapp', '+923164169611'));
 $waBulkUrl = 'https://wa.me/' . $waRaw . '?text=' . rawurlencode('Hello Resources Enterprises, I would like to request a corporate/bulk knife quote.');
 
-$activeProducts = $pdo->query("SELECT id, name FROM products WHERE active = 1 AND is_draft = 0 ORDER BY name ASC")->fetchAll();
+$activeProducts = $pdo->query("
+    SELECT DISTINCT p.id, p.name
+    FROM products p
+    INNER JOIN product_categories pc ON pc.product_id = p.id
+    INNER JOIN categories c ON c.id = pc.category_id AND c.status = 'active' AND c.is_draft = 0
+    WHERE p.active = 1 AND p.is_draft = 0
+    ORDER BY p.name ASC
+")->fetchAll();
 
 $errors = [];
 $formData = [

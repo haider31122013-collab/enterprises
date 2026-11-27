@@ -87,8 +87,8 @@ send_security_headers();
 try {
     $pdo->query('SELECT 1 FROM categories LIMIT 1');
     $sv = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version' LIMIT 1")->fetchColumn();
-    if ($sv !== '2') {
-        throw new RuntimeException('Schema upgrade v2 required');
+    if ($sv !== '4') {
+        throw new RuntimeException('Schema upgrade v4 required');
     }
 } catch (Throwable) {
     require_once __DIR__ . '/schema_upgrade.php';
